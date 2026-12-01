@@ -1,3 +1,8 @@
+
+
+
+
+
 import defaultSocketFactory, * as baileys from '../lib/index.js';
 
 if (typeof defaultSocketFactory !== 'function') {

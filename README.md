@@ -19,9 +19,9 @@ npm install github:lordeagle-tech/eagle-baileys
 ## Basic Bot Usage
 
 ```js
-import makeWASocket, { useMultiFileAuthState } from '@lordeagle21/baileys'
+import makeWASocket, { useSqliteAuthState } from '@lordeagle21/baileys'
 
-const { state, saveCreds } = await useMultiFileAuthState('auth_info')
+const { state, saveCreds, close } = await useSqliteAuthState('auth.db')
 
 const socket = makeWASocket({
   auth: state,
@@ -37,6 +37,35 @@ socket.ev.on('messages.upsert', async ({ messages }) => {
   const jid = m.key.remoteJid
   console.log('Received message from:', jid)
 })
+```
+
+By default, the socket factory fetches WhatsApp Web's current client revision
+before opening the connection. The socket object is returned immediately, but
+the WebSocket connection waits for the lookup. If fetching fails, it logs a
+warning and falls back to the bundled revision. Set `autoUpdateWaWebVersion:
+false` to disable this behavior; an explicitly supplied `version` always wins:
+
+```js
+const socket = makeWASocket({ auth: state })
+```
+
+`useSqliteAuthState` uses Node's built-in `node:sqlite` module and requires Node 22.5 or newer. On Node 20, use `useMultiFileAuthState` instead:
+
+```js
+import { useMultiFileAuthState } from '@lordeagle21/baileys'
+
+const { state, saveCreds } = await useMultiFileAuthState('auth_info')
+```
+
+For applications that message contact lists, `filterOptInRecipients` selects only contacts with explicit opt-in and can require one or more exact tags. Consent collection and message delivery remain the application's responsibility:
+
+```js
+import { filterOptInRecipients } from '@lordeagle21/baileys'
+
+const recipients = filterOptInRecipients(contacts, ['product-updates'])
+for (const { jid } of recipients) {
+  await socket.sendMessage(jid, { text: 'Your opted-in update' })
+}
 ```
 
 ### Connection Helpers
@@ -272,6 +301,49 @@ socket.ev.on('newsletter.view', update => {
 })
 ```
 
+### Groups & Channels
+
+Use the existing group operations or the shorter aliases for common administration flows:
+
+```js
+await socket.sendGroupMessage('120363000000000000@g.us', 'Hello, group!')
+
+const inviteLink = await socket.groupGetInviteLink('120363000000000000@g.us')
+await socket.groupSetEphemeral('120363000000000000@g.us', 7 * 24 * 60 * 60)
+await socket.groupSetMemberAddMode('120363000000000000@g.us', 'all_member_add')
+await socket.groupSetJoinApproval('120363000000000000@g.us', 'request_required')
+
+await socket.groupParticipantsAdd(groupJid, ['254700000001@s.whatsapp.net'])
+await socket.groupParticipantsPromote(groupJid, ['254700000001@s.whatsapp.net'])
+await socket.groupParticipantsDemote(groupJid, ['254700000001@s.whatsapp.net'])
+```
+
+Channel/newsletter operations also expose `channel*` aliases:
+
+```js
+await socket.sendChannelMessage(channelJid, { text: 'Channel update' })
+await socket.channelUpdateName(channelJid, 'Eagle Updates')
+await socket.channelUpdateDescription(channelJid, 'Release announcements')
+await socket.channelFollow(channelJid)
+await socket.channelMute(channelJid)
+await socket.channelFetchMessages(channelJid, 20)
+```
+
+For an account where Meta AI is available, `sendMetaAIMessage` routes a prompt through the normal WhatsApp message flow. Pass the `@bot` JID from the Meta AI chat already present in your account; the helper does not discover or verify the contact:
+
+```js
+await socket.sendMetaAIMessage(metaAiJid, 'Summarize this text')
+```
+
+Numeric channel and group IDs can be normalized explicitly:
+
+```js
+import { normalizeGroupJid, normalizeNewsletterJid } from '@lordeagle21/baileys'
+
+const groupJid = normalizeGroupJid('120363000000000000')
+const channelJid = normalizeNewsletterJid('120363322464215140')
+```
+
 ### 7. Bot HTML Responses
 
 The library also supports WhatsApp bot-style HTML payloads that render as a forwarded bot response:
@@ -447,6 +519,28 @@ console.log(await socket.fetchBlocklist())
 // Pin / unpin a chat (app-state)
 await socket.pinChat(jid, true)
 await socket.pinChat(jid, false)
+
+// Archive, mute, mark read, clear, or delete a chat
+await socket.archiveChat(jid)
+await socket.unarchiveChat(jid)
+await socket.muteChat(jid, Math.floor(Date.now() / 1000) + 8 * 60 * 60)
+await socket.unmuteChat(jid)
+await socket.markChatRead(jid)
+await socket.markChatUnread(jid)
+await socket.clearChat(jid)
+await socket.deleteChat(jid)
+
+// Set the app theme or a per-chat theme/wallpaper
+await socket.setAppTheme('dark') // 'system' | 'light' | 'dark'
+await socket.setChatTheme(jid, 'chat-theme-id', 'color-scheme-id')
+await socket.clearChatTheme(jid)
+await socket.setChatWallpaper(jid, 1, { doodle: true })
+await socket.clearChatWallpaper(jid)
+
+// Observe incoming view-once messages without exposing their media payload.
+const stopWatchingViewOnce = socket.onViewOnceMessage(metadata => {
+  console.log(metadata.chatJid, metadata.mediaType, metadata.messageId)
+})
 
 // Pin a message in a chat
 await socket.sendMessage(jid, {
