@@ -1086,6 +1086,25 @@ assert.equal(solidTheme.protocolMessage.chatThemeSetting.solidColor.backgroundDa
 assert.equal(solidTheme.protocolMessage.chatThemeSetting.solidColor.doodleLightArgb, 0xffcce8ff);
 assert.equal(solidTheme.protocolMessage.chatThemeSetting.solidColor.isDoodleEnabled, true);
 
+const customImageTheme = await generateWAMessageContent({
+  chatTheme: {
+    customImage: {
+      image: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lS8AAAAASUVORK5CYII=',
+        'base64',
+      ),
+      mimetype: 'image/png',
+      dimLevel: 0.25
+    }
+  }
+}, {
+  upload: async () => ({ mediaUrl: 'https://media.example/image', directPath: '/custom/group/wallpaper' }),
+  options: {},
+  logger: { debug() {}, warn() {} }
+});
+assert.equal(customImageTheme.protocolMessage.chatThemeSetting.customImage.directPath, '/custom/group/wallpaper');
+assert.equal(customImageTheme.protocolMessage.chatThemeSetting.customImage.dimLevel, 0.25);
+
 const noopLogger = {
   fatal() {}, error() {}, warn() {}, info() {}, debug() {}, trace() {},
   child() { return noopLogger; }
