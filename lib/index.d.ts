@@ -46,7 +46,6 @@ export interface WASocket {
   createCallLink: (type: 'audio' | 'video', event?: { startTime: number }, timeoutMs?: number) => Promise<string | undefined>
   updateCallPrivacy: (value: 'all' | 'known') => Promise<void>
   requestPairingCode: (phoneNumber: string, customPairingCode?: string) => Promise<string>
-  startPairing: (phoneNumber: string, customPairingCode?: string) => Promise<string>
   getLinkedDevices: () => Promise<any[]>
   sendMessage: (jid: string, content: any, options?: any) => Promise<any>
   sendGroupMessage: (jid: string, content: any, options?: any) => Promise<any>

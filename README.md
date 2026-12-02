@@ -159,20 +159,6 @@ await socket.sendMessage(jid, {
 })
 ```
 
-Use `customImage.image` with a JPEG/PNG buffer to upload and apply a custom group wallpaper image.
-
-```js
-await socket.sendMessage(jid, {
-  chatTheme: {
-    customImage: {
-      image: imageBuffer,
-      mimetype: 'image/jpeg',
-      dimLevel: 0.25
-    }
-  }
-})
-```
-
 Use `clearTheme: true` to remove the chat theme.
 
 ## Bot Features
