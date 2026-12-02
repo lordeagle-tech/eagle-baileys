@@ -8,6 +8,8 @@ export interface WASocketConfig {
   pairingCode?: string
   showPairingPushNotification?: boolean
   version?: [number, number, number]
+  autoUpdateWaWebVersion?: boolean
+  waWebVersionFetchOptions?: Record<string, any>
   browser?: any
   logger?: any
   autoReconnect?: boolean
@@ -47,16 +49,34 @@ export interface WASocket {
   startPairing: (phoneNumber: string, customPairingCode?: string) => Promise<string>
   getLinkedDevices: () => Promise<any[]>
   sendMessage: (jid: string, content: any, options?: any) => Promise<any>
+  sendGroupMessage: (jid: string, content: any, options?: any) => Promise<any>
+  sendNewsletterMessage: (jid: string, content: any, options?: any) => Promise<any>
+  sendChannelMessage: (jid: string, content: any, options?: any) => Promise<any>
+  sendMetaAIMessage: (jid: string, content: any, options?: any) => Promise<any>
   sendReaction: (jid: string, key: any, text: string, options?: any) => Promise<any>
   removeReaction: (jid: string, key: any, options?: any) => Promise<any>
   sendPollVote: (jid: string, pollVote: any) => Promise<any>
   sendStatus: (content: any, recipientJids?: string[], options?: any) => Promise<any>
   downloadViewOnce: (message: any, type?: 'buffer' | 'stream' | string, options?: any) => Promise<any>
+  onViewOnceMessage: (handler: (metadata: ViewOnceMessageMetadata) => void | Promise<void>) => () => void
   updateMediaMessage: (message: any) => Promise<any>
   checkNumber: (phoneNumber: string | number) => Promise<{ jid: string; exists: boolean }>
   blockContact: (jid: string) => Promise<any>
   unblockContact: (jid: string) => Promise<any>
   pinChat: (jid: string, pin?: boolean) => Promise<any>
+  archiveChat: (jid: string, archive?: boolean, lastMessages?: any[]) => Promise<any>
+  unarchiveChat: (jid: string, lastMessages?: any[]) => Promise<any>
+  muteChat: (jid: string, muteEndTimestamp?: number) => Promise<any>
+  unmuteChat: (jid: string) => Promise<any>
+  markChatRead: (jid: string, read?: boolean, lastMessages?: any[]) => Promise<any>
+  markChatUnread: (jid: string, lastMessages?: any[]) => Promise<any>
+  clearChat: (jid: string, lastMessages?: any[]) => Promise<any>
+  deleteChat: (jid: string, lastMessages?: any[]) => Promise<any>
+  setAppTheme: (theme: 'system' | 'light' | 'dark' | number) => Promise<any>
+  setChatTheme: (jid: string, chatThemeId: string | number, colorSchemeId?: string | number) => Promise<any>
+  clearChatTheme: (jid: string) => Promise<any>
+  setChatWallpaper: (jid: string, wallpaperId?: number, options?: { doodle?: boolean }) => Promise<any>
+  clearChatWallpaper: (jid: string, options?: { doodle?: boolean }) => Promise<any>
   fetchBlocklist: () => Promise<string[]>
   setPrivacy: (privacy: Record<string, any>) => Promise<any>
   getPrivacy: () => Promise<Record<string, any>>
@@ -66,13 +86,46 @@ export interface WASocket {
 declare function makeWASocket(config: WASocketConfig): WASocket
 export default makeWASocket
 export { makeWASocket }
+export declare function makeWASocketWithLatestVersion(
+  config?: WASocketConfig,
+  fetchOptions?: Record<string, any>
+): Promise<WASocket>
+export declare function fetchLatestWaWebVersion(options?: Record<string, any>): Promise<{
+  version: [number, number, number]
+  isLatest: boolean
+  error?: any
+}>
 
 export declare function useMultiFileAuthState(folder: string): Promise<{
   state: AuthenticationState
   saveCreds: () => Promise<void>
 }>
 
-export declare function useSqliteAuthState(path: string): Promise<{
+export interface OptInRecipient {
+  jid: string
+  optedIn: boolean
+  tags?: string[]
+  [key: string]: any
+}
+
+export interface ViewOnceMessageMetadata {
+  chatJid?: string
+  participant?: string
+  messageId?: string
+  timestamp?: any
+  mediaType: string
+}
+
+export declare function filterOptInRecipients<T extends OptInRecipient>(
+  contacts: readonly T[],
+  requiredTags?: readonly string[]
+): T[]
+
+export declare function useSqliteAuthState(path: string, options?: {
+  fileName?: string
+  migrateFromFolder?: string
+  logger?: any
+}): Promise<{
   state: AuthenticationState
   saveCreds: () => Promise<void>
   close: () => Promise<void> | void
@@ -80,6 +133,8 @@ export declare function useSqliteAuthState(path: string): Promise<{
 
 export declare function normalizePairingCode(code: string): string
 export declare function normalizePhoneNumber(phoneNumber: string): string
+export declare function normalizeGroupJid(value: string | number, aliases?: Record<string, string> | Map<string, string>): string
+export declare function normalizeNewsletterJid(value: string | number, aliases?: Record<string, string> | Map<string, string>): string
 export declare function resolvePairingCode(config?: WASocketConfig, customPairingCode?: string): string
 export declare function shouldShowPairingPushNotification(config?: WASocketConfig): boolean
 export declare const DEFAULT_PAIRING_CODE: undefined

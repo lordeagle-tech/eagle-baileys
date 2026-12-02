@@ -6,7 +6,7 @@ import { assertUserPresenceSubscriptionJid } from '../lib/Socket/chats.js';
 import { extractCommunityMetadata } from '../lib/Socket/communities.js';
 import { WebSocketClient } from '../lib/Socket/Client/websocket.js';
 import { BOT_HTML_RENDERING_CONFIG, createFakeContact, generateBotHtmlResponse, generateVCard, generateWAMessage, generateWAMessageContent, generateWAMessageFromContent, getButtonReplyInfo, getCtaReplyInfo, getListReplyInfo } from '../lib/Utils/messages.js';
-import makeWASocket, { createJidResolver, decryptPollVote, DEFAULT_CONNECTION_CONFIG, DEFAULT_PAIRING_CODE, encryptPollVote, normalizeJid, normalizePairingCode, normalizePhoneNumber, resolvePairingCode, sha256, shouldShowPairingPushNotification } from '../lib/index.js';
+import makeWASocket, { createJidResolver, decryptPollVote, DEFAULT_CONNECTION_CONFIG, DEFAULT_PAIRING_CODE, encryptPollVote, filterOptInRecipients, makeWASocketWithLatestVersion, normalizeGroupJid, normalizeJid, normalizeNewsletterJid, normalizePairingCode, normalizePhoneNumber, resolvePairingCode, sha256, shouldShowPairingPushNotification } from '../lib/index.js';
 import { makeReconnectableSocket } from '../lib/Socket/index.js';
 
 const rejectedUpgradeServer = createServer((_request, response) => {
@@ -60,12 +60,108 @@ assert.equal(normalizePairingCode('NCKTECH2'), 'NCKTECH2');
 assert.equal(DEFAULT_CONNECTION_CONFIG.showPairingPushNotification, true);
 // the pairing-code "link a device" notification is requested by default
 assert.equal(shouldShowPairingPushNotification(DEFAULT_CONNECTION_CONFIG), true);
+assert.equal(DEFAULT_CONNECTION_CONFIG.autoUpdateWaWebVersion, true);
 assert.equal(shouldShowPairingPushNotification({ showPairingPushNotification: false }), false);
 assert.equal(shouldShowPairingPushNotification({ showPairingPushNotification: true }), true);
+let latestSocketConfig;
+const latestVersionSocket = await makeWASocketWithLatestVersion({
+  socketFactory: socketConfig => {
+    latestSocketConfig = socketConfig;
+    return {
+      ev: new EventEmitter(),
+      connectionState: 'connecting',
+      end: async () => {}
+    };
+  },
+  logger: {
+    info() {},
+    warn() {},
+    error() {}
+  }
+}, {
+  fetch: async () => ({
+    ok: true,
+    text: async () => '"client_revision": 2048000000'
+  })
+});
+assert.deepEqual(latestSocketConfig.version, [2, 3000, 2048000000]);
+await latestVersionSocket.end();
+let latestVersionFetchCount = 0;
+const explicitVersionSocket = await makeWASocketWithLatestVersion({
+  version: [2, 3000, 123],
+  socketFactory: socketConfig => {
+    latestSocketConfig = socketConfig;
+    return {
+      ev: new EventEmitter(),
+      connectionState: 'connecting',
+      end: async () => {}
+    };
+  }
+}, {
+  fetch: async () => {
+    latestVersionFetchCount++;
+    throw new Error('an explicit version should skip fetching');
+  }
+});
+assert.equal(latestVersionFetchCount, 0);
+assert.deepEqual(latestSocketConfig.version, [2, 3000, 123]);
+await explicitVersionSocket.end();
+let autoVersionFetchCount = 0;
+const autoLatestSocket = makeWASocket({
+  socketFactory: socketConfig => {
+    latestSocketConfig = socketConfig;
+    return {
+      ev: new EventEmitter(),
+      connectionState: 'connecting',
+      end: async () => {}
+    };
+  },
+  logger: {
+    info() {},
+    warn() {},
+    error() {}
+  },
+  waWebVersionFetchOptions: {
+    fetch: async () => {
+      autoVersionFetchCount++;
+      return {
+        ok: true,
+        text: async () => '"client_revision": 2048000001'
+      };
+    }
+  }
+});
+await new Promise(resolve => setImmediate(resolve));
+assert.equal(autoVersionFetchCount, 1);
+assert.deepEqual(latestSocketConfig.version, [2, 3000, 2048000001]);
+await autoLatestSocket.end();
 assert.equal(normalizePhoneNumber('+254 (700) 000-000'), '254700000000');
 assert.equal(normalizeJid('+254 700 000 000'), '254700000000@s.whatsapp.net');
 assert.equal(normalizeJid('12345@c.us'), '12345@s.whatsapp.net');
 assert.equal(normalizeJid('12345:2@lid'), '12345:2@lid');
+assert.equal(normalizeGroupJid('120363000000000000'), '120363000000000000@g.us');
+assert.equal(normalizeGroupJid('120363000000000000@g.us'), '120363000000000000@g.us');
+assert.throws(() => normalizeGroupJid('254700000000@s.whatsapp.net'), /Expected a group JID/);
+assert.equal(normalizeNewsletterJid('120363322464215140'), '120363322464215140@newsletter');
+assert.equal(normalizeNewsletterJid('120363322464215140@newsletter'), '120363322464215140@newsletter');
+assert.throws(() => normalizeNewsletterJid('254700000000@s.whatsapp.net'), /Expected a channel JID/);
+const optedInContacts = [
+  { jid: 'one@s.whatsapp.net', optedIn: true, tags: ['updates', 'events'] },
+  { jid: 'two@s.whatsapp.net', optedIn: false, tags: ['updates'] },
+  { jid: 'three@s.whatsapp.net', optedIn: true, tags: ['updates'] },
+  { jid: 'four@s.whatsapp.net', optedIn: true }
+];
+assert.deepEqual(filterOptInRecipients(optedInContacts).map(contact => contact.jid), [
+  'one@s.whatsapp.net',
+  'three@s.whatsapp.net',
+  'four@s.whatsapp.net'
+]);
+assert.deepEqual(filterOptInRecipients(optedInContacts, ['updates', 'events']).map(contact => contact.jid), [
+  'one@s.whatsapp.net'
+]);
+assert.deepEqual(filterOptInRecipients([{ jid: '', optedIn: true }]), []);
+assert.throws(() => filterOptInRecipients(null), /contacts must be an array/);
+assert.throws(() => filterOptInRecipients(optedInContacts, [1]), /requiredTags must be an array of strings/);
 assert.deepEqual(extractCommunityMetadata({
   tag: 'result',
   attrs: {},
@@ -907,6 +1003,15 @@ assert.ok(typeof mockSock.groupParticipantsPromote === 'function');
 assert.ok(typeof mockSock.groupParticipantsDemote === 'function');
 assert.ok(typeof mockSock.groupParticipantsApprove === 'function');
 assert.ok(typeof mockSock.groupParticipantsReject === 'function');
+assert.ok(typeof mockSock.groupGetInviteLink === 'function');
+assert.ok(typeof mockSock.groupJoinInviteCode === 'function');
+assert.ok(typeof mockSock.groupSetEphemeral === 'function');
+assert.ok(typeof mockSock.groupSetMemberAddMode === 'function');
+assert.ok(typeof mockSock.groupSetJoinApproval === 'function');
+assert.ok(typeof mockSock.channelCreate === 'function');
+assert.ok(typeof mockSock.channelFollow === 'function');
+assert.ok(typeof mockSock.channelUpdateName === 'function');
+assert.ok(typeof mockSock.channelFetchMessages === 'function');
 
 // Test groupInvite / groupMessageV2 generation
 const groupInviteGenerated = await generateWAMessageContent({
@@ -949,7 +1054,11 @@ assert.ok(typeof mockSock.editMessage === 'function');
 assert.ok(typeof mockSock.sendList === 'function');
 assert.ok(typeof mockSock.sendInteractiveRows === 'function');
 assert.ok(typeof mockSock.sendStatus === 'function');
+assert.ok(typeof mockSock.onViewOnceMessage === 'function');
 assert.ok(typeof mockSock.sendNewsletterMessage === 'function');
+assert.ok(typeof mockSock.sendChannelMessage === 'function');
+assert.ok(typeof mockSock.sendMetaAIMessage === 'function');
+assert.ok(typeof mockSock.sendGroupMessage === 'function');
 assert.ok(typeof mockSock.sendHtml === 'function');
 assert.ok(typeof mockSock.sendBotHtml === 'function');
 assert.ok(typeof mockSock.sendRichHtml === 'function');
@@ -958,6 +1067,61 @@ assert.ok(typeof mockSock.getLinkedDevices === 'function');
 
 // Newsletter send must reject non-newsletter JIDs
 await assert.rejects(() => mockSock.sendNewsletterMessage('254700000000@s.whatsapp.net', { text: 'hi' }), /@newsletter JID/);
+await assert.rejects(() => mockSock.sendChannelMessage('254700000000@s.whatsapp.net', { text: 'hi' }), /@newsletter JID/);
+await assert.rejects(() => mockSock.sendMetaAIMessage('254700000000@s.whatsapp.net', { text: 'hi' }), /Meta AI @bot JID/);
+await assert.rejects(() => mockSock.sendGroupMessage('254700000000@s.whatsapp.net', { text: 'hi' }), /@g.us JID/);
+assert.throws(() => mockSock.onViewOnceMessage(), /requires a callback/);
+const detectedViewOnce = [];
+const unsubscribeViewOnce = mockSock.onViewOnceMessage(metadata => detectedViewOnce.push(metadata));
+mockSock.ev.emit('messages.upsert', {
+  type: 'notify',
+  messages: [
+    {
+      key: { remoteJid: '254700000001@s.whatsapp.net', id: 'VO1', fromMe: false },
+      messageTimestamp: 123,
+      message: { ephemeralMessage: { message: { viewOnceMessageV2: { message: { imageMessage: {} } } } } }
+    },
+    {
+      key: { remoteJid: '254700000002@s.whatsapp.net', id: 'VO2', fromMe: true },
+      message: { viewOnceMessage: { message: { videoMessage: {} } } }
+    },
+    {
+      key: { remoteJid: '254700000003@s.whatsapp.net', id: 'NORMAL', fromMe: false },
+      message: { conversation: 'not view once' }
+    },
+    {
+      key: { remoteJid: '254700000004@s.whatsapp.net', id: 'VO3', fromMe: false },
+      message: { imageMessage: { viewOnce: true } }
+    }
+  ]
+});
+mockSock.ev.flush();
+assert.deepEqual(detectedViewOnce, [
+  {
+    chatJid: '254700000001@s.whatsapp.net',
+    participant: undefined,
+    messageId: 'VO1',
+    timestamp: 123,
+    mediaType: 'imageMessage'
+  },
+  {
+    chatJid: '254700000004@s.whatsapp.net',
+    participant: undefined,
+    messageId: 'VO3',
+    timestamp: undefined,
+    mediaType: 'imageMessage'
+  }
+]);
+unsubscribeViewOnce();
+mockSock.ev.emit('messages.upsert', {
+  type: 'notify',
+  messages: [{
+    key: { remoteJid: '254700000005@s.whatsapp.net', id: 'VO4', fromMe: false },
+    message: { viewOnceMessage: { message: { videoMessage: {} } } }
+  }]
+});
+mockSock.ev.flush();
+assert.equal(detectedViewOnce.length, 2);
 await assert.rejects(() => mockSock.sendHtml('254700000000@s.whatsapp.net', '  '), /non-empty HTML content/);
 await assert.rejects(() => mockSock.sendRichHtml('254700000000@s.whatsapp.net', '  '), /non-empty HTML content/);
 
@@ -1051,6 +1215,21 @@ assert.equal(typeof mockSock.checkNumber, 'function');
 assert.equal(typeof mockSock.blockContact, 'function');
 assert.equal(typeof mockSock.unblockContact, 'function');
 assert.equal(typeof mockSock.pinChat, 'function');
+assert.equal(typeof mockSock.archiveChat, 'function');
+assert.equal(typeof mockSock.unarchiveChat, 'function');
+assert.equal(typeof mockSock.muteChat, 'function');
+assert.equal(typeof mockSock.unmuteChat, 'function');
+assert.equal(typeof mockSock.markChatRead, 'function');
+assert.equal(typeof mockSock.markChatUnread, 'function');
+assert.equal(typeof mockSock.clearChat, 'function');
+assert.equal(typeof mockSock.deleteChat, 'function');
+assert.equal(typeof mockSock.setAppTheme, 'function');
+assert.equal(typeof mockSock.setChatTheme, 'function');
+assert.equal(typeof mockSock.clearChatTheme, 'function');
+assert.equal(typeof mockSock.setChatWallpaper, 'function');
+assert.equal(typeof mockSock.clearChatWallpaper, 'function');
+assert.throws(() => mockSock.setAppTheme('blue'), /Theme must be/);
+assert.throws(() => mockSock.setChatWallpaper('254700000000@s.whatsapp.net', -1), /wallpaperId/);
 const closeFriendsStatus = await generateWAMessageContent({
   text: 'Close friends only',
   contextInfo: {
@@ -1136,4 +1315,4 @@ assert.equal(wrapperConnected, true);
 offWrapperConnected();
 await wrapperSocket.end();
 
-console.log('Feature tests passed: buttons, interactive CTA rows, native lists, list/CTA reply parsing, reactions, edits, polls/quizzes, poll votes, subscription guards, group participant/v2 functions, forwarded reply options, contact/fake-contact, status/newsletter, linked-device helpers and reconnect wrapper overrides.');
+console.log('Feature tests passed: buttons, interactive CTA rows, native lists, list/CTA reply parsing, reactions, edits, polls/quizzes, poll votes, subscription guards, group participant/v2 functions, channel/group aliases, normalized JIDs, forwarded reply options, contact/fake-contact, status/newsletter, linked-device helpers and reconnect wrapper overrides.');
