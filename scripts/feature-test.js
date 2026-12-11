@@ -6,7 +6,10 @@ import { assertUserPresenceSubscriptionJid } from '../lib/Socket/chats.js';
 import { extractCommunityMetadata } from '../lib/Socket/communities.js';
 import { WebSocketClient } from '../lib/Socket/Client/websocket.js';
 import { BOT_HTML_RENDERING_CONFIG, createFakeContact, generateBotHtmlResponse, generateVCard, generateWAMessage, generateWAMessageContent, generateWAMessageFromContent, getButtonReplyInfo, getCtaReplyInfo, getListReplyInfo } from '../lib/Utils/messages.js';
-import makeWASocket, { createJidResolver, decryptPollVote, DEFAULT_CONNECTION_CONFIG, DEFAULT_PAIRING_CODE, encryptPollVote, filterOptInRecipients, makeWASocketWithLatestVersion, normalizeGroupJid, normalizeJid, normalizeNewsletterJid, normalizePairingCode, normalizePhoneNumber, resolvePairingCode, sha256, shouldShowPairingPushNotification } from '../lib/index.js';
+import makeWASocket, { createJidResolver, decryptPollVote, DEFAULT_CONNECTION_CONFIG, DEFAULT_PAIRING_CODE, encryptPollVote, filterOptInRecipients, getContentType, makeWASocketWithLatestVersion, normalizeGroupJid, normalizeJid, normalizeMessageContent, normalizeNewsletterJid, normalizePairingCode, normalizePhoneNumber, resolvePairingCode, sha256, shouldShowPairingPushNotification, useMultiFileAuthState } from '../lib/index.js';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { makeReconnectableSocket } from '../lib/Socket/index.js';
 
 const rejectedUpgradeServer = createServer((_request, response) => {
@@ -1297,4 +1300,53 @@ assert.equal(wrapperConnected, true);
 offWrapperConnected();
 await wrapperSocket.end();
 
-console.log('Feature tests passed: buttons, interactive CTA rows, native lists, list/CTA reply parsing, reactions, edits, polls/quizzes, poll votes, subscription guards, group participant/v2 functions, channel/group aliases, normalized JIDs, forwarded reply options, contact/fake-contact, status/newsletter, linked-device helpers and reconnect wrapper overrides.');
+const communityNode = {
+  tag: 'community',
+  attrs: { id: '1234567890', subject: 'Test Community', creation: '1700000000', creator: '15551234567@s.whatsapp.net' },
+  content: [
+    { tag: 'participant', attrs: { jid: '15551234567@s.whatsapp.net', type: 'admin' } },
+    { tag: 'description', attrs: { id: 'desc1' }, content: [{ tag: 'body', attrs: {}, content: Buffer.from('hello') }] }
+  ]
+};
+const communityMeta = extractCommunityMetadata({ tag: 'iq', attrs: {}, content: [communityNode] });
+assert.equal(communityMeta.id, '1234567890@g.us');
+assert.equal(communityMeta.subject, 'Test Community');
+assert.equal(communityMeta.owner, '15551234567@s.whatsapp.net');
+assert.equal(communityMeta.desc, 'hello');
+assert.equal(communityMeta.participants.length, 1);
+
+const groupNode = {
+  tag: 'group',
+  attrs: { id: '0987654321', subject: 'Test Group', creation: '1700000001' },
+  content: [
+    { tag: 'participant', attrs: { jid: '15550001111@s.whatsapp.net' } }
+  ]
+};
+const groupMeta = extractCommunityMetadata({ tag: 'iq', attrs: {}, content: [groupNode] });
+assert.equal(groupMeta.id, '0987654321@g.us');
+assert.equal(groupMeta.subject, 'Test Group');
+
+assert.equal(normalizePhoneNumber('+254 700 000 001'), '254700000001');
+assert.equal(normalizeJid('+254 700 000 001'), '254700000001@s.whatsapp.net');
+assert.equal(normalizePairingCode('abcd-efgh'), 'ABCDEFGH');
+assert.equal(normalizeGroupJid('120363000000000000'), '120363000000000000@g.us');
+assert.equal(normalizeNewsletterJid('120363322464215140'), '120363322464215140@newsletter');
+
+const wrapped = { ephemeralMessage: { message: { conversation: 'hello' } } };
+const unwrapped = normalizeMessageContent(wrapped);
+assert.equal(unwrapped.conversation, 'hello');
+assert.equal(getContentType(unwrapped), 'conversation');
+
+const authDir = await mkdtemp(join(tmpdir(), 'baileys-auth-'));
+try {
+  const { state, saveCreds } = await useMultiFileAuthState(authDir);
+  state.creds.me = { id: '15551234567@s.whatsapp.net', name: 'Test' };
+  await saveCreds();
+  const reopened = await useMultiFileAuthState(authDir);
+  assert.equal(reopened.state.creds.me.id, '15551234567@s.whatsapp.net');
+  assert.equal(reopened.state.creds.me.name, 'Test');
+} finally {
+  await rm(authDir, { recursive: true, force: true });
+}
+
+console.log('Feature tests passed: buttons, interactive CTA rows, native lists, list/CTA reply parsing, reactions, edits, polls/quizzes, poll votes, subscription guards, group participant/v2 functions, channel/group aliases, normalized JIDs, forwarded reply options, contact/fake-contact, status/newsletter, linked-device helpers, reconnect wrapper overrides, community/group response parsing, JID/content helpers, and auth round-trip.');

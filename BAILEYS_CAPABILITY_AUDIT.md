@@ -1,10 +1,11 @@
 # Baileys Capability Audit
 
 **Repository:** `lordeagle-tech/eagle-baileys`  
-**Audited commit:** `bc9c642`  
-**Package:** `@lordeagle21/baileys@2.3.0`  
-**Audit date:** 2026-11-04
+**Package:** `@lordeagle21/baileys@4.0.3`  
+**Original audit date:** 2026-11-04 (updated 2026-12-11)
 
+> **2026-12-11 update (v4.0.3):** Pinned WA Web client revision refreshed to `[2, 3000, 1058544755]` (live `client_revision` from `web.whatsapp.com/sw.js`). WAProto artifacts regenerated from the bundled `WAProto.proto` via `node WAProto/compiler.js` (`npm run prepare`). Safe dependency bumps applied (`@hapi/boom@^10`, `uuid@^14`, `whatsapp-rust-bridge@0.5.5`); `p-queue` remains on `^9.0.0` for Node 20 compatibility and risky majors (`libsignal`, `protobufjs`, `pino`, `music-metadata`, `@cacheable/node-cache`, peer majors) remain unchanged pending compatibility validation. Community parsing hardened to accept `group`/`community` response shapes and return classified errors on unexpected shapes. `lib/index.d.ts` expanded (reconnect/end/ws + common JID/content/helper declarations). Added `scripts/syntax-check.js` + `npm run lint` and wired lint into CI. Release checks pass (`lint`, smoke, storage, prepack, pack dry-run).
+>
 > **2026-11-23 addendum (v3.0.2):** The P0 pairing-code finding above was already resolved in this fork (`DEFAULT_PAIRING_CODE` is `undefined`), and `lib/index.d.ts` plus prepack/smoke/storage/feature checks now exist. This release also makes the reconnect wrapper's connection helpers stable across replacements, clears stale pairing state on close, adds poll-vote generation/encryption and `sendPollVote`, adds `checkNumber`, `blockContact`/`unblockContact`/`pinChat`, `downloadViewOnce`, and Close Friends status audience support. Keepalive now follows upstream Baileys: a socket is closed only when no frames arrive for `keepAliveIntervalMs + 5000`, while individual ping failures are reported through `getConnectionHealth()` and `ping()` so the application can decide. The remaining findings below are unchanged unless explicitly superseded. Full reportSpam requests, scheduled channel posts, channel poll votes/view receipts, Close Friends list management, and sticker pack app-state patches are still protocol-gated rather than guessed.
 
 ## Overall assessment
@@ -17,11 +18,11 @@ The most urgent issue is the fixed default pairing code `NCKTECH1`. A stable reu
 
 ## Updates needed before a public production release
 
-### P0: Remove the fixed pairing-code default
+### P0: Remove the fixed pairing-code default (resolved)
 
-Change `DEFAULT_PAIRING_CODE = 'NCKTECH1'` so a new pairing request receives a fresh random Crockford code, or require the caller to provide a code explicitly. If a fixed code remains available as an opt-in test/debug setting, it should never be the production default and should be clearly marked unsafe.
+`DEFAULT_PAIRING_CODE` is `undefined` and pairing codes are generated per request / normalized before use. The pairing flow normalizes phone numbers, validates the Crockford code alphabet, waits for the socket to open, sends `companion_hello` immediately, and suppresses blind reconnects while pairing is incomplete.
 
-The current pairing flow has good hardening: it normalizes phone numbers, validates the code alphabet, waits for the socket to open, sends `companion_hello` immediately, and suppresses blind reconnects while pairing is incomplete. Keep those improvements. Add lifecycle cleanup so temporary `pairingCode` and `pairingJid` values are cleared after successful pairing, expiry, and failed attempts. Add mocked protocol tests for `companion_hello`, `companion_finish`, `pair-success`, QR expiry, immediate pairing-code requests, and reconnect during pending pairing. [4] [5]
+Remaining follow-up: add mocked protocol tests for `companion_hello`, `companion_finish`, `pair-success`, QR expiry, immediate pairing-code requests, and reconnect during pending pairing. [4] [5]
 
 ### P0: Establish a deliberate 7.x compatibility baseline
 
@@ -39,22 +40,17 @@ Refresh the pinned revision and `WAProto` as one tested change. Validate optiona
 
 The default `getMessage` callback returns `undefined`. That means retry and re-encryption can fail after the in-memory retry cache is evicted or after a process restart. Production users should provide a durable message store, and the README should state this clearly. Add tests for message eviction, restart, missing-message retries, Signal-session recreation, and re-encryption through `getMessage`. [8]
 
-### P1: Fix community response parsing
+### P1: Fix community response parsing (hardened)
 
-`lib/Socket/communities.js` assumes a `<community>` response in paths where WhatsApp/current upstream usage can return a group-shaped response. This can cause community metadata and invite operations to throw, while participating-community fetches can silently return an empty result. Accept both response shapes where appropriate, or return a classified error instead of dereferencing a missing node. Add wire-level tests for metadata, invite info, description updates, participating communities, participant changes, and settings. [9]
+`lib/Socket/communities.js` now accepts both `community` and `group` response shapes for metadata/parse paths and returns a classified `Boom` on unexpected response shapes. Basic community/group response-shape assertions were added to feature tests.
 
-### P1: Add release-quality build, types, and CI
+Remaining follow-up: add fuller wire-level tests for invite info, description updates, participating communities, participant changes, and settings. [9]
 
-The package has no published TypeScript declarations, no `types` field, no build/typecheck gate, no lint gate, no prepack validation, and no tracked CI workflow. Current upstream publishes declarations and runs automated CI and release workflows. [10] [11] [12]
+### P1: Add release-quality build, types, and CI (partially resolved)
 
-At minimum, add:
+Resolved/added: `lib/index.d.ts` + `types` field, `prepack` checks, `lint` (syntax check) script, and CI (`.github/workflows/test.yml`) running lint/prepare/smoke/prepack/pack dry-run on Node 20/22.
 
-- `lib/index.d.ts` or a TypeScript build that emits declarations.
-- A `types` entry in `package.json`.
-- `build`, `typecheck`, `lint`, and `prepack` checks.
-- CI for install, WAProto generation, smoke tests, feature tests, package contents, and supported Node versions.
-- Public-import contract tests and TypeScript compilation tests.
-- A compatibility matrix covering QR pairing, pairing codes, restart/reconnect, LID-only recipients, alternate group JIDs, offline notifications, and server close/error cases.
+Remaining follow-up: fuller TypeScript declarations (all `export *` surfaces), real `typecheck` (TS consumer compile), and a broader compatibility matrix (QR/pairing/restart/LID-only/alternate group JIDs/offline/error cases). [10] [11] [12]
 
 ## Capability-by-capability findings
 
@@ -80,7 +76,7 @@ At minimum, add:
 
 ### History sync, app-state sync, LID/PN mapping, auth stores, and caching
 
-**Status: generally healthy, low update priority.** History sync, app-state retry behavior, LID/PN mapping, SQLite auth, multi-file auth, and caches are strong areas. The missing piece is first-party regression coverage for compressed history, LTHash recovery, auth round trips, SQLite migration/rollback, cache invalidation, and mapping fallbacks. Multi-file auth could also use atomic temp-file/rename writes for better crash durability.
+**Status: generally healthy, low update priority.** History sync, app-state retry behavior, LID/PN mapping, SQLite auth, multi-file auth, and caches are strong areas. Multi-file auth already uses per-file mutex + temp-file + atomic rename writes (with `0o600` mode). Remaining follow-up: first-party regression coverage for compressed history, LTHash recovery, auth round trips, SQLite migration/rollback, cache invalidation, and mapping fallbacks.
 
 ### Protocol, crypto, WAProto, and transport
 

@@ -635,6 +635,14 @@ Server-side recovery of a view-once item after the media was consumed or expired
 
 Reporting-token helpers (`getMessageReportingToken`, `shouldIncludeReportingToken`) are included, but a full `reportSpam` action is not: no verified IQ shape was available in this fork's captures. Channel scheduled posts, channel poll votes, channel view receipts, Close Friends list management, and sticker save/packs app-state patches are also intentionally omitted rather than guessed. If you have a packet capture from a real client for any of these, they can be added without inventing wire formats.
 
+## Development checks
+
+```sh
+npm run lint
+npm test
+npm run test:release
+```
+
 ## License
 
 MIT License. Copyright (c) Lord Eagle.

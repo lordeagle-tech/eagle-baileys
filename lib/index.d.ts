@@ -20,6 +20,7 @@ export interface WASocketConfig {
 
 export interface WASocket {
   ev: any
+  ws?: any
   user?: any
   authState?: AuthenticationState
   readonly connectionState: 'connecting' | 'open' | 'close'
@@ -27,6 +28,8 @@ export interface WASocket {
   waitForConnection: (timeoutMs?: number) => Promise<void>
   onConnected: (handler: () => void) => () => void
   waitForConnectionUpdate: (predicate: (update: any) => boolean, timeoutMs?: number) => Promise<any>
+  reconnect: () => Promise<WASocket>
+  end: (error?: any) => Promise<void> | void
   getConnectionHealth: () => {
     state: string
     connectedAt?: Date
@@ -158,6 +161,26 @@ export declare const encryptPollVote: (vote: { selectedOptions: Uint8Array[] }, 
 }) => { encPayload: Uint8Array; encIv: Uint8Array }
 export declare const decryptPollVote: (...args: any[]) => any
 export declare const getAggregateVotesInPollMessage: (...args: any[]) => Promise<any>
+
+export declare function getButtonReplyInfo(message: any): { id?: string; displayText?: string; source?: string } | null
+export declare function getListReplyInfo(message: any): { rowId?: string; title?: string; description?: string; listType?: number } | null
+export declare function getCtaReplyInfo(message: any): { type: string; id?: string; displayText?: string; url?: string; phoneNumber?: string; couponCode?: string } | null
+
+export declare function jidDecode(jid?: string): { user: string; server: string; device?: number; domainType?: number; agent?: number } | undefined
+export declare function jidEncode(user: string | number | undefined, server: string, device?: number, agent?: number): string
+export declare function jidNormalizedUser(jid: string | undefined): string
+export declare function areJidsSameUser(jid1?: string, jid2?: string): boolean
+export declare function isJidGroup(jid?: string): boolean
+export declare function isJidBroadcast(jid?: string): boolean
+export declare function isJidStatusBroadcast(jid?: string): boolean
+export declare function isJidNewsletter(jid?: string): boolean
+export declare function isJidMetaAI(jid?: string): boolean
+export declare function isLidUser(jid?: string): boolean
+export declare function isPnUser(jid?: string): boolean
+export declare function getContentType(content: any): string | undefined
+export declare function normalizeMessageContent(content: any): any
+export declare function downloadContentFromMessage(message: any, type: string, options?: any): Promise<any>
+export declare function getDevice(id: string): number
 
 export declare function prepareAudioStickerMessage(content: {
   audioSticker?: {

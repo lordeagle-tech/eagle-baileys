@@ -18,6 +18,7 @@ jobs:
           node-version: ${{ matrix.node-version }}
           cache: npm
       - run: npm ci --ignore-scripts
+      - run: npm run lint
       - run: npm run prepare
       - run: npm run smoke
       - run: npm run prepack
