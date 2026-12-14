@@ -5,8 +5,8 @@ import { proto } from '../WAProto/compiler.js';
 import { assertUserPresenceSubscriptionJid } from '../lib/Socket/chats.js';
 import { extractCommunityMetadata } from '../lib/Socket/communities.js';
 import { WebSocketClient } from '../lib/Socket/Client/websocket.js';
-import { BOT_HTML_RENDERING_CONFIG, createFakeContact, generateBotHtmlResponse, generateVCard, generateWAMessage, generateWAMessageContent, generateWAMessageFromContent, getButtonReplyInfo, getCtaReplyInfo, getListReplyInfo } from '../lib/Utils/messages.js';
-import makeWASocket, { createJidResolver, decryptPollVote, DEFAULT_CONNECTION_CONFIG, DEFAULT_PAIRING_CODE, encryptPollVote, filterOptInRecipients, getContentType, makeWASocketWithLatestVersion, normalizeGroupJid, normalizeJid, normalizeMessageContent, normalizeNewsletterJid, normalizePairingCode, normalizePhoneNumber, resolvePairingCode, sha256, shouldShowPairingPushNotification, useMultiFileAuthState } from '../lib/index.js';
+import { BOT_HTML_RENDERING_CONFIG, createFakeContact, generateBotHtmlResponse, generateVCard, generateWAMessage, generateWAMessageContent, generateWAMessageFromContent, getButtonReplyInfo, getCtaReplyInfo, getListReplyInfo, htmlToPlainText } from '../lib/Utils/messages.js';
+import makeWASocket, { createJidResolver, decryptPollVote, DEFAULT_CONNECTION_CONFIG, DEFAULT_PAIRING_CODE, encryptPollVote, filterOptInRecipients, getContentType, getPreferredStatusParticipant, isOwnStatus, isViewableStatus, makeWASocketWithLatestVersion, markStatusRead, markStatusesRead, normalizeGroupJid, normalizeJid, normalizeMessageContent, normalizeNewsletterJid, normalizePairingCode, normalizePhoneNumber, resolvePairingCode, resolveStatusParticipant, sha256, shouldShowPairingPushNotification, STATUS_JID, useMultiFileAuthState } from '../lib/index.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -898,9 +898,12 @@ const htmlResponse = generateBotHtmlResponse('  <h1>Hello</h1>  ', {
 const encodedHtmlResponse = htmlResponse.botForwardedMessage.message.richResponseMessage;
 assert.equal(encodedHtmlResponse.messageType, 1);
 assert.equal(encodedHtmlResponse.contextInfo.isForwarded, true);
+assert.equal(encodedHtmlResponse.contextInfo.forwardingScore, 1);
 assert.equal(encodedHtmlResponse.contextInfo.forwardOrigin, 4);
+assert.deepEqual(encodedHtmlResponse.contextInfo.forwardedAiBotMessageInfo, { botJid: '0@bot' });
 assert.equal(encodedHtmlResponse.contextInfo.stanzaId, 'quoted-message-id');
-assert.deepEqual(JSON.parse(Buffer.from(encodedHtmlResponse.unifiedResponse.data, 'base64').toString()), {
+const decodedHtmlPayload = JSON.parse(Buffer.from(encodedHtmlResponse.unifiedResponse.data, 'base64').toString());
+assert.deepEqual(decodedHtmlPayload, {
   __typename: 'GenAIUnifiedResponse',
   response_id: 'html-response-id',
   sections: [{
@@ -908,7 +911,7 @@ assert.deepEqual(JSON.parse(Buffer.from(encodedHtmlResponse.unifiedResponse.data
     view_model: {
       __typename: 'GenAISingleLayoutViewModel',
       primitive: {
-        __typename: 'FOAHtmlPrimitiveDemoDONOTUSE',
+        __typename: 'GenAIaeacdsnwHtmlPrimitive',
         trusted_sources: [],
         payload: '<h1>Hello</h1>'
       }
@@ -916,8 +919,32 @@ assert.deepEqual(JSON.parse(Buffer.from(encodedHtmlResponse.unifiedResponse.data
   }]
 });
 assert.ok(proto.Message.encode(generateWAMessageFromContent('254700000000@s.whatsapp.net', htmlResponse, {}).message).finish().length > 0);
+assert.deepEqual(htmlResponse.messageContextInfo.deviceListMetadata, {});
+assert.equal(htmlResponse.messageContextInfo.deviceListMetadataVersion, 2);
+assert.equal(htmlResponse.messageContextInfo.botMetadata.botResponseId, 'html-response-id');
+assert.equal(htmlResponse.messageContextInfo.botMetadata.messageDisclaimerText, 'Preview');
 assert.deepEqual(htmlResponse.messageContextInfo.botMetadata.botRenderingConfigMetadata, BOT_HTML_RENDERING_CONFIG);
+const noRenderConfig = generateBotHtmlResponse('<p>No cfg</p>', { botRenderingConfigMetadata: false });
+assert.equal(noRenderConfig.messageContextInfo.botMetadata.botRenderingConfigMetadata, undefined);
 assert.deepEqual(htmlResponse.messageContextInfo.botMetadata.pluginMetadata, {});
+// Unicode must be escaped before base64 encoding so normal clients can parse it.
+const unicodeHtmlResponse = generateBotHtmlResponse('<p>Olá 🦅 ✓</p>', { responseId: 'unicode-id' });
+const unicodeRawData = Buffer.from(
+  unicodeHtmlResponse.botForwardedMessage.message.richResponseMessage.unifiedResponse.data,
+  'base64'
+).toString();
+assert.match(unicodeRawData, /^[\x00-\x7f]*$/);
+assert.equal(JSON.parse(unicodeRawData).sections[0].view_model.primitive.payload, '<p>Olá 🦅 ✓</p>');
+const customBotJidHtml = generateBotHtmlResponse('<p>Bot</p>', { botJid: '123456@bot' });
+assert.deepEqual(customBotJidHtml.botForwardedMessage.message.richResponseMessage.contextInfo.forwardedAiBotMessageInfo, { botJid: '123456@bot' });
+const noBotJidHtml = generateBotHtmlResponse('<p>No bot</p>', { botJid: false });
+assert.equal(noBotJidHtml.botForwardedMessage.message.richResponseMessage.contextInfo.forwardedAiBotMessageInfo, undefined);
+const legacyHtmlResponse = generateBotHtmlResponse('<p>Legacy</p>', { primitive: 'FOAHtmlPrimitiveDemoDONOTUSE' });
+assert.deepEqual(legacyHtmlResponse.messageContextInfo.botMetadata.botRenderingConfigMetadata, BOT_HTML_RENDERING_CONFIG);
+assert.equal(JSON.parse(Buffer.from(
+  legacyHtmlResponse.botForwardedMessage.message.richResponseMessage.unifiedResponse.data,
+  'base64'
+).toString()).sections[0].view_model.primitive.__typename, 'FOAHtmlPrimitiveDemoDONOTUSE');
 const trustedHtmlResponse = generateBotHtmlResponse({
   html: '<p>Trusted</p>',
   trustedSources: [' https://example.com/docs ', '', 7]
@@ -948,11 +975,17 @@ assert.deepEqual(richTabSheet.tabs[0].sections[0].view_model.primitive.trusted_s
 assert.equal(richTabSheet.tabs[1].sections[0].view_model.primitive.url, 'https://two.example');
 assert.equal(richTabSheet.tabs[1].tab_header, 'Two');
 assert.equal(richHtmlMessage.submessages[0].messageText, '> Dashboard');
+assert.equal(richHtmlResponse.messageContextInfo.botMetadata.messageDisclaimerText, 'Dashboard');
 const generatedHtmlResponseId = JSON.parse(Buffer.from(
   generateBotHtmlResponse('<p>UUID</p>').botForwardedMessage.message.richResponseMessage.unifiedResponse.data,
   'base64'
 ).toString()).response_id;
 assert.match(generatedHtmlResponseId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+assert.equal(generateBotHtmlResponse('<p>UUID</p>').messageContextInfo.botMetadata.botResponseId.length > 0, true);
+assert.equal(htmlToPlainText('<style>.x{color:red}</style><h1>Hello&nbsp;world</h1><p>Line&nbsp;two &amp; more</p>'), 'Hello world\nLine two & more');
+assert.equal(htmlToPlainText('<ul><li>One</li><li>Two</li></ul>'), '• One\n• Two');
+assert.equal(htmlToPlainText('<p>Trim me</p>', { maxLength: 5 }), 'Trim…');
+assert.equal(htmlToPlainText(''), '');
 assert.throws(() => generateBotHtmlResponse(' \n '), /non-empty HTML content/);
 assert.throws(() => generateBotHtmlResponse({ tabs: [{ html: ' ' }] }), /non-empty HTML content/);
 
@@ -1337,6 +1370,39 @@ const unwrapped = normalizeMessageContent(wrapped);
 assert.equal(unwrapped.conversation, 'hello');
 assert.equal(getContentType(unwrapped), 'conversation');
 
+const statusKey = { remoteJid: STATUS_JID, id: 'STATUS1', participant: '111222333@lid', participantAlt: '254700000001@s.whatsapp.net', fromMe: false };
+const statusMessage = { key: statusKey, message: { imageMessage: { mimetype: 'image/jpeg' } } };
+assert.equal(isViewableStatus(statusMessage), true);
+assert.equal(isViewableStatus({ key: { remoteJid: '254700000001@s.whatsapp.net', id: 'X1' }, message: { imageMessage: {} } }), false);
+assert.equal(isViewableStatus({ key: statusKey, message: { reactionMessage: { text: 'x' } } }), false);
+assert.equal(getPreferredStatusParticipant(statusKey), '254700000001@s.whatsapp.net');
+
+const fakeStatusSock = {
+  user: { id: '254799999999@s.whatsapp.net', lid: '999888777@lid' },
+  receipts: [],
+  signalRepository: {
+    lidMapping: {
+      getPNForLID: async lid => (lid === '111222333@lid' ? '254700000001@s.whatsapp.net' : null)
+    }
+  },
+  sendReceipt: async (...args) => { fakeStatusSock.receipts.push(args); }
+};
+assert.equal(isOwnStatus(fakeStatusSock, { participant: '999888777@lid' }), true);
+assert.equal(isOwnStatus(fakeStatusSock, { participant: statusKey.participant }), false);
+assert.equal(await resolveStatusParticipant(fakeStatusSock, { participant: '111222333@lid' }), '254700000001@s.whatsapp.net');
+
+const statusBatch = [
+  statusMessage,
+  { key: { remoteJid: STATUS_JID, id: 'STATUS2', participant: '111222333@lid', fromMe: false }, message: { videoMessage: { mimetype: 'video/mp4' } } },
+  { key: { remoteJid: STATUS_JID, id: 'STATUS3', participant: '999888777@lid', fromMe: false }, message: { imageMessage: {} } },
+  { key: { remoteJid: STATUS_JID, id: 'STATUS4', participant: '111222333@lid', fromMe: false }, message: { reactionMessage: { text: 'x' } } }
+];
+const statusResult = await markStatusesRead(fakeStatusSock, statusBatch);
+assert.equal(statusResult.count, 2);
+assert.equal(fakeStatusSock.receipts.length, 2);
+assert.ok(fakeStatusSock.receipts.every(([jid, participant, ids, type]) => jid === STATUS_JID && participant === '254700000001@s.whatsapp.net' && ids.length === 1 && type === 'read'));
+assert.equal(await markStatusRead(fakeStatusSock, { key: { remoteJid: '254700000001@s.whatsapp.net', id: 'X2' }, message: { imageMessage: {} } }), false);
+
 const authDir = await mkdtemp(join(tmpdir(), 'baileys-auth-'));
 try {
   const { state, saveCreds } = await useMultiFileAuthState(authDir);
@@ -1349,4 +1415,4 @@ try {
   await rm(authDir, { recursive: true, force: true });
 }
 
-console.log('Feature tests passed: buttons, interactive CTA rows, native lists, list/CTA reply parsing, reactions, edits, polls/quizzes, poll votes, subscription guards, group participant/v2 functions, channel/group aliases, normalized JIDs, forwarded reply options, contact/fake-contact, status/newsletter, linked-device helpers, reconnect wrapper overrides, community/group response parsing, JID/content helpers, and auth round-trip.');
+console.log('Feature tests passed: buttons, interactive CTA rows, native lists, list/CTA reply parsing, reactions, edits, polls/quizzes, poll votes, subscription guards, group participant/v2 functions, channel/group aliases, normalized JIDs, forwarded reply options, contact/fake-contact, status/newsletter, linked-device helpers, reconnect wrapper overrides, community/group response parsing, JID/content helpers, auth round-trip, and auto status-view helpers.');

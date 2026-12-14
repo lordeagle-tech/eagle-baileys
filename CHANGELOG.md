@@ -1,6 +1,6 @@
 # Changelog
 
-## 4.0.3 (2026-12-11)
+## 5.0.0 (2026-12-14)
 
 ### Updates
 - Refreshed pinned WhatsApp Web client revision to `[2, 3000, 1058544755]` (live `client_revision` from `web.whatsapp.com/sw.js`).
@@ -15,6 +15,16 @@
 ### Fixes / hardening
 - Hardened community/group response parsing to accept `group` or `community` nodes and return a classified error on unexpected response shapes.
 - Expanded `lib/index.d.ts` with `reconnect`/`end`/`ws` on `WASocket` and common JID/content/helper declarations.
+- Added auto status-view helpers (`markStatusesRead`, `markStatusRead`, `isViewableStatus`, `isOwnStatus`, `getPreferredStatusParticipant`, `resolveStatusParticipant`) and exposed them on the socket (`socket.markStatusesRead` / `socket.markStatusRead`).
+- Status read receipts now resolve LID authors to their phone-number JID (WhatsApp rejects LID status receipts with smax-invalid 479).
+- `readMessages(keys, forceRead)` now accepts an optional forced `read` receipt instead of downgrading to `read-self`.
+- Respect caller-supplied `biz` nodes in `messages-send` instead of double-wrapping / re-adding business button nodes.
+- Added `chatTheme.customImage` support for custom group wallpapers.
+- Rich HTML (`sendHtml` / `sendRichHtml`) now defaults to the `GenAIaeacdsnwHtmlPrimitive` envelope with the bot metadata normal and WhatsApp Business clients expect (`deviceListMetadata`, `messageDisclaimerText`, `botResponseId`, `forwardedAiBotMessageInfo`, `botRenderingConfigMetadata`), instead of the internal `FOAHtmlPrimitiveDemoDONOTUSE` envelope. The legacy envelope remains available via `primitive: 'FOAHtmlPrimitiveDemoDONOTUSE'` (and `botRenderingConfigMetadata: false` to omit that field).
+- Rich HTML payloads are ASCII-escaped before base64 encoding so emoji/Unicode cannot break client-side parsing.
+- Quoted rich HTML cards now carry `stanzaId` / `participant` / `quotedMessage` in the rich context instead of an ignored `botForwardedMessage.contextInfo`.
+- Added automatic plain-text fallback for rich HTML cards: if WhatsApp rejects the envelope (async error ACK) or the send throws, the library sends `fallbackText` (derived from the HTML via the new `htmlToPlainText` helper). Controlled by `fallbackText`, `fallbackToText`, `fallbackTimeoutMs`, and `onRichResponseError`.
+- Made `updateBlockStatus` / `blockContact` / `unblockContact` tolerant of missing LID↔PN mappings (falls back to the PN JID instead of throwing), fixing block/unblock for number targets.
 
 ### Tooling / tests
 - Added `scripts/syntax-check.js` and `npm run lint`.

@@ -50,6 +50,15 @@ export interface WASocket {
   updateCallPrivacy: (value: 'all' | 'known') => Promise<void>
   requestPairingCode: (phoneNumber: string, customPairingCode?: string) => Promise<string>
   getLinkedDevices: () => Promise<any[]>
+  sendReceipt: (jid: string, participant: string | undefined, messageIds: string[], type?: string) => Promise<void>
+  sendReceipts: (keys: any[], type?: string) => Promise<void>
+  readMessages: (keys: any[], forceRead?: boolean) => Promise<void>
+  markStatusesRead: (messages: any[], options?: StatusReadOptions) => Promise<StatusReadResult>
+  markStatusRead: (message: any, options?: StatusReadOptions) => Promise<boolean>
+  sendHtml: (jid: string, html: string | BotHtmlOptions, options?: BotHtmlOptions) => Promise<any>
+  sendBotHtml: (jid: string, html: string | BotHtmlOptions, options?: BotHtmlOptions) => Promise<any>
+  sendRichHtml: (jid: string, content: BotHtmlOptions | string, options?: BotHtmlOptions) => Promise<any>
+  sendRichHtmlMessage: (jid: string, content: BotHtmlOptions | string, options?: BotHtmlOptions) => Promise<any>
   sendMessage: (jid: string, content: any, options?: any) => Promise<any>
   sendGroupMessage: (jid: string, content: any, options?: any) => Promise<any>
   sendNewsletterMessage: (jid: string, content: any, options?: any) => Promise<any>
@@ -80,6 +89,7 @@ export interface WASocket {
   setChatWallpaper: (jid: string, wallpaperId?: number, options?: { doodle?: boolean }) => Promise<any>
   clearChatWallpaper: (jid: string, options?: { doodle?: boolean }) => Promise<any>
   fetchBlocklist: () => Promise<string[]>
+  updateBlockStatus: (jid: string, action: 'block' | 'unblock') => Promise<void>
   setPrivacy: (privacy: Record<string, any>) => Promise<any>
   getPrivacy: () => Promise<Record<string, any>>
   [key: string]: any
@@ -109,6 +119,63 @@ export interface OptInRecipient {
   tags?: string[]
   [key: string]: any
 }
+
+export interface BotHtmlTab {
+  id?: string
+  tab_header?: string
+  title?: string
+  html?: string
+  payload?: string
+  url?: string
+  trustedSources?: string[]
+}
+
+export interface BotHtmlOptions {
+  html?: string
+  tabs?: BotHtmlTab[]
+  title?: string
+  tabHeader?: string
+  trustedSources?: string[]
+  url?: string
+  rich?: boolean
+  richHtml?: boolean
+  responseId?: string
+  primitive?: string
+  botJid?: string | false
+  disclaimerText?: string
+  contextInfo?: Record<string, any>
+  quoted?: any
+  fallbackText?: string | false
+  fallbackToText?: boolean
+  fallbackTimeoutMs?: number
+  renderRichResponse?: boolean
+  onRichResponseError?: (code: string | undefined, key: any, update: any) => void
+  [key: string]: any
+}
+
+export interface StatusReadOptions {
+  type?: 'read' | 'read-self'
+  batchSize?: number
+  delayMs?: number
+  includeOwn?: boolean
+  onError?: (error: any, key: any) => void
+}
+
+export interface StatusReadResult {
+  count: number
+  keys: any[]
+  errors: Array<{ key: any; error: any }>
+}
+
+export declare function isViewableStatus(message: any): boolean
+export declare function isOwnStatus(socket: any, key: any): boolean
+export declare function getPreferredStatusParticipant(key: any): string | undefined
+export declare function resolveStatusParticipant(socket: any, key: any): Promise<string | undefined>
+export declare function markStatusesRead(socket: any, messages: any[], options?: StatusReadOptions): Promise<StatusReadResult>
+export declare function markStatusRead(socket: any, message: any, options?: StatusReadOptions): Promise<boolean>
+export declare const STATUS_JID: 'status@broadcast'
+export declare function htmlToPlainText(html: string, options?: { maxLength?: number }): string
+export declare function generateBotHtmlResponse(html: string | BotHtmlOptions, options?: BotHtmlOptions): any
 
 export interface ViewOnceMessageMetadata {
   chatJid?: string

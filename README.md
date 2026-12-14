@@ -376,6 +376,22 @@ socket.ev.on('newsletter.view', update => {
 })
 ```
 
+### Auto status view
+
+Mark incoming status updates as viewed without reimplementing the receipt quirks. The helpers skip your own status and non-viewable entries (protocol/reaction/poll-update), resolve LID authors to their phone-number JID, and send a forced `read` receipt so the sender sees the view even when read receipts are disabled:
+
+```js
+import { markStatusesRead } from '@lordeagle21/baileys'
+
+socket.ev.on('messages.upsert', async ({ messages, type }) => {
+  if (type !== 'notify') return
+  const { count } = await markStatusesRead(socket, messages)
+  if (count) console.log(`Viewed ${count} status update(s)`)
+})
+```
+
+`socket.markStatusesRead(messages, options)` and `socket.markStatusRead(message, options)` are also available directly on the socket. Options: `type` (`'read'` default or `'read-self'`), `batchSize`, `delayMs`, `includeOwn`, and `onError(error, key)`.
+
 ### Groups & Channels
 
 Use the existing group operations or the shorter aliases for common administration flows:
@@ -421,7 +437,7 @@ const channelJid = normalizeNewsletterJid('120363322464215140')
 
 ### 7. Bot HTML Responses
 
-The library also supports WhatsApp bot-style HTML payloads that render as a forwarded bot response:
+The library supports WhatsApp bot-style HTML payloads that render as a forwarded bot response on regular WhatsApp clients as well as business clients:
 
 ```js
 await socket.sendHtml(jid, `
@@ -434,7 +450,20 @@ await socket.sendHtml(jid, `
 await socket.sendBotHtml(jid, '<strong>Live</strong> updates are enabled.')
 ```
 
-These messages carry a `richResponseMessage` payload with `FOAHtmlPrimitiveDemoDONOTUSE` plus the `botRenderingConfigMetadata` that WhatsApp Business clients require. After sending the rich envelope, the library replays it as a type-14 edit so compatible clients render it immediately instead of showing a Download prompt. Disable the compatibility replay with `{ renderRichResponse: false }`.
+Cards are sent with the `GenAIaeacdsnwHtmlPrimitive` primitive and the metadata normal/Business clients use to recognise a forwarded bot card (`deviceListMetadata`, `messageDisclaimerText`, `botResponseId`, `forwardedAiBotMessageInfo`, `botRenderingConfigMetadata`). The `unifiedResponse` JSON is ASCII-escaped before base64 encoding, so emoji and other Unicode inside the card cannot break the client-side parse. After sending the rich envelope, the library replays it as a type-14 edit so compatible clients render it immediately instead of showing a Download prompt. Disable the replay with `{ renderRichResponse: false }`.
+
+If a client rejects the card (WhatsApp reports this asynchronously as an error ACK), the library sends a plain-text fallback derived from the HTML so the message is never lost:
+
+```js
+await socket.sendHtml(jid, '<h1>Backup done</h1><p>3 files uploaded.</p>', {
+  fallbackText: 'Backup done — 3 files uploaded.', // optional override
+  fallbackToText: true,                          // default: true
+  fallbackTimeoutMs: 8000,                       // how long to wait for the ACK
+  onRichResponseError: (code, key) => console.warn('card rejected', code)
+})
+```
+
+Set `fallbackToText: false` to disable the fallback, or `fallbackText: false` to opt out for a single call. The bot JID used for the forwarded-bot marker defaults to the neutral `0@bot`; override it with `botJid: '867051314767696@bot'` or omit the marker with `botJid: false`.
 
 Pass an object to supply trusted sources or multiple interactive tabs:
 
@@ -454,7 +483,7 @@ await socket.sendRichHtml(jid, {
 })
 ```
 
-`sendRichHtmlMessage` is an alias for `sendRichHtml`.
+`sendRichHtmlMessage` is an alias for `sendRichHtml`. Use `htmlToPlainText(html)` if you want to build the fallback yourself, and pass `primitive: 'FOAHtmlPrimitiveDemoDONOTUSE'` only if you explicitly need the legacy internal envelope.
 
 ### 8. Linked Devices
 
