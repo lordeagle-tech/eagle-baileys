@@ -1,5 +1,13 @@
 # Changelog
 
+## 5.0.1 (2026-12-16)
+
+### Fixes / improvements
+- Improved rich HTML fallback text with WhatsApp-native formatting, readable links, lists, and code.
+- Remote media in HTML cards is removed from the rich payload and sent as native WhatsApp media when possible; failed or skipped downloads retain clickable URLs.
+- Restricted remote HTML media downloads to public HTTP(S) hosts, supported media types, bounded file sizes, and limited redirects.
+- Register rich-card rejection listeners before relay and watch both the original card and its edit replay, avoiding missed fast error ACKs.
+
 ## 5.0.0 (2026-12-14)
 
 ### Updates

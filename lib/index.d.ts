@@ -149,6 +149,9 @@ export interface BotHtmlOptions {
   fallbackToText?: boolean
   fallbackTimeoutMs?: number
   renderRichResponse?: boolean
+  stripUnverifiableMedia?: boolean
+  resolveMedia?: boolean
+  autoTrustedSources?: boolean
   onRichResponseError?: (code: string | undefined, key: any, update: any) => void
   [key: string]: any
 }
@@ -175,6 +178,12 @@ export declare function markStatusesRead(socket: any, messages: any[], options?:
 export declare function markStatusRead(socket: any, message: any, options?: StatusReadOptions): Promise<boolean>
 export declare const STATUS_JID: 'status@broadcast'
 export declare function htmlToPlainText(html: string, options?: { maxLength?: number }): string
+export declare function htmlToWhatsAppText(html: string, options?: { maxLength?: number; keepMedia?: 'link' | 'drop' }): string
+export declare function extractRemoteMedia(html: string): string[]
+export declare function extractRemoteMediaFiles(html: string): string[]
+export declare function stripUnverifiableMedia(html: string): { html: string; removed: string[] }
+export declare function htmlTrustedHosts(html: string | string[], extra?: string | string[]): string[]
+export declare function downloadRemoteHtmlMedia(url: string): Promise<{ buffer: Uint8Array; mimetype: string; fileName: string }>
 export declare function generateBotHtmlResponse(html: string | BotHtmlOptions, options?: BotHtmlOptions): any
 
 export interface ViewOnceMessageMetadata {

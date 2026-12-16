@@ -6,6 +6,8 @@ import { assertUserPresenceSubscriptionJid } from '../lib/Socket/chats.js';
 import { extractCommunityMetadata } from '../lib/Socket/communities.js';
 import { WebSocketClient } from '../lib/Socket/Client/websocket.js';
 import { BOT_HTML_RENDERING_CONFIG, createFakeContact, generateBotHtmlResponse, generateVCard, generateWAMessage, generateWAMessageContent, generateWAMessageFromContent, getButtonReplyInfo, getCtaReplyInfo, getListReplyInfo, htmlToPlainText } from '../lib/Utils/messages.js';
+import { extractRemoteMedia, extractRemoteMediaFiles, htmlToWhatsAppText, stripUnverifiableMedia } from '../lib/Utils/rich-html.js';
+import { downloadRemoteHtmlMedia } from '../lib/Utils/rich-html-media.js';
 import makeWASocket, { createJidResolver, decryptPollVote, DEFAULT_CONNECTION_CONFIG, DEFAULT_PAIRING_CODE, encryptPollVote, filterOptInRecipients, getContentType, getPreferredStatusParticipant, isOwnStatus, isViewableStatus, makeWASocketWithLatestVersion, markStatusRead, markStatusesRead, normalizeGroupJid, normalizeJid, normalizeMessageContent, normalizeNewsletterJid, normalizePairingCode, normalizePhoneNumber, resolvePairingCode, resolveStatusParticipant, sha256, shouldShowPairingPushNotification, STATUS_JID, useMultiFileAuthState } from '../lib/index.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -986,6 +988,33 @@ assert.equal(htmlToPlainText('<style>.x{color:red}</style><h1>Hello&nbsp;world</
 assert.equal(htmlToPlainText('<ul><li>One</li><li>Two</li></ul>'), '• One\n• Two');
 assert.equal(htmlToPlainText('<p>Trim me</p>', { maxLength: 5 }), 'Trim…');
 assert.equal(htmlToPlainText(''), '');
+assert.equal(
+  htmlToWhatsAppText('<h1>Title</h1><p><strong>Hello</strong> &amp; welcome</p><ul><li>One</li><li>Two</li></ul><a href="https://example.com">Open</a>'),
+  '*Title*\n*Hello* & welcome\n\n• One\n• Two\n\nOpen (https://example.com)'
+);
+assert.equal(htmlToWhatsAppText('<script>alert(1)</script><p>Safe</p>'), 'Safe');
+assert.equal(htmlToWhatsAppText('<img src="https://cdn.example/image.png">'), 'https://cdn.example/image.png');
+assert.equal(htmlToWhatsAppText('<img src="https://cdn.example/image.png">', { keepMedia: 'drop' }), '');
+const sanitizedMedia = stripUnverifiableMedia('<p>Card</p><img src="https://cdn.example/image.png"><img src="data:image/png;base64,abc">');
+assert.deepEqual(sanitizedMedia.removed, ['https://cdn.example/image.png']);
+assert.equal(sanitizedMedia.html, '<p>Card</p><img src="data:image/png;base64,abc">');
+assert.deepEqual(extractRemoteMedia('<video poster="//cdn.example/poster.jpg"><source src="https://cdn.example/video.mp4"></video>'), [
+  'https://cdn.example/poster.jpg',
+  'https://cdn.example/video.mp4'
+]);
+assert.deepEqual(extractRemoteMediaFiles('<img src="//cdn.example/image.png"><div style="background:url(https://cdn.example/bg.png)"></div>'), [
+  'https://cdn.example/image.png'
+]);
+await assert.rejects(downloadRemoteHtmlMedia('http://127.0.0.1/private.png'), /not public/);
+await assert.rejects(downloadRemoteHtmlMedia('http://[::1]/private.png'), /not public/);
+const sanitizedHtmlResponse = generateBotHtmlResponse('<p>Card</p><img src="https://cdn.example/image.png">');
+const sanitizedHtmlPayload = JSON.parse(Buffer.from(
+  sanitizedHtmlResponse.botForwardedMessage.message.richResponseMessage.unifiedResponse.data,
+  'base64'
+).toString());
+assert.equal(sanitizedHtmlPayload.sections[0].view_model.primitive.payload, '<p>Card</p>');
+assert.deepEqual(sanitizedHtmlResponse.unverifiableMedia, ['https://cdn.example/image.png']);
+assert.equal(Object.keys(sanitizedHtmlResponse).includes('unverifiableMedia'), false);
 assert.throws(() => generateBotHtmlResponse(' \n '), /non-empty HTML content/);
 assert.throws(() => generateBotHtmlResponse({ tabs: [{ html: ' ' }] }), /non-empty HTML content/);
 

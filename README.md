@@ -452,6 +452,8 @@ await socket.sendBotHtml(jid, '<strong>Live</strong> updates are enabled.')
 
 Cards are sent with the `GenAIaeacdsnwHtmlPrimitive` primitive and the metadata normal/Business clients use to recognise a forwarded bot card (`deviceListMetadata`, `messageDisclaimerText`, `botResponseId`, `forwardedAiBotMessageInfo`, `botRenderingConfigMetadata`). The `unifiedResponse` JSON is ASCII-escaped before base64 encoding, so emoji and other Unicode inside the card cannot break the client-side parse. After sending the rich envelope, the library replays it as a type-14 edit so compatible clients render it immediately instead of showing a Download prompt. Disable the replay with `{ renderRichResponse: false }`.
 
+Remote media referenced by `<img>`, `<video>`, or similar elements is downloaded (up to three files, 26 MB each) and sent as ordinary WhatsApp media messages; it is not embedded in the HTML card. Downloads are limited to public HTTP(S) hosts and supported media types. Set `{ resolveMedia: false }` to skip fetching; unresolved media URLs are sent as normal links. Set `{ stripUnverifiableMedia: false }` only to retain the original remote embeds.
+
 If a client rejects the card (WhatsApp reports this asynchronously as an error ACK), the library sends a plain-text fallback derived from the HTML so the message is never lost:
 
 ```js
