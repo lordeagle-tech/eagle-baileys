@@ -146,6 +146,8 @@ export interface BotHtmlOptions {
   contextInfo?: Record<string, any>
   quoted?: any
   fallbackText?: string | false
+  /** Send WhatsApp text and media directly without a rich HTML card. */
+  textOnly?: boolean
   fallbackToText?: boolean
   fallbackTimeoutMs?: number
   renderRichResponse?: boolean

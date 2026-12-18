@@ -437,7 +437,7 @@ const channelJid = normalizeNewsletterJid('120363322464215140')
 
 ### 7. Bot HTML Responses
 
-The library supports WhatsApp bot-style HTML payloads that render as a forwarded bot response on regular WhatsApp clients as well as business clients:
+The library can send bot-style HTML as a forwarded rich response. Rendering depends on the receiving WhatsApp client. Some clients show a Download tile even when the server accepts the message.
 
 ```js
 await socket.sendHtml(jid, `
@@ -454,7 +454,13 @@ Cards are sent with the `GenAIaeacdsnwHtmlPrimitive` primitive and the metadata 
 
 Remote media referenced by `<img>`, `<video>`, or similar elements is downloaded (up to three files, 26 MB each) and sent as ordinary WhatsApp media messages; it is not embedded in the HTML card. Downloads are limited to public HTTP(S) hosts and supported media types. Set `{ resolveMedia: false }` to skip fetching; unresolved media URLs are sent as normal links. Set `{ stripUnverifiableMedia: false }` only to retain the original remote embeds.
 
-If a client rejects the card (WhatsApp reports this asynchronously as an error ACK), the library sends a plain-text fallback derived from the HTML so the message is never lost:
+Use `textOnly: true` for regular chats where the content should display directly. This converts HTML formatting and links to WhatsApp text, sends supported media separately, and skips the rich response and its edit replay.
+
+```js
+await socket.sendHtml(jid, '<h1>Backup done</h1><p>3 files uploaded.</p>', { textOnly: true })
+```
+
+If the WhatsApp server reports an error ACK for a rich card, the library can send a plain-text fallback. An accepted ACK does not indicate that the receiving client rendered the card:
 
 ```js
 await socket.sendHtml(jid, '<h1>Backup done</h1><p>3 files uploaded.</p>', {

@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { proto } from '../WAProto/compiler.js';
 import { assertUserPresenceSubscriptionJid } from '../lib/Socket/chats.js';
 import { extractCommunityMetadata } from '../lib/Socket/communities.js';
+import { makeMessagesSocket } from '../lib/Socket/messages-send.js';
 import { WebSocketClient } from '../lib/Socket/Client/websocket.js';
 import { BOT_HTML_RENDERING_CONFIG, createFakeContact, generateBotHtmlResponse, generateVCard, generateWAMessage, generateWAMessageContent, generateWAMessageFromContent, getButtonReplyInfo, getCtaReplyInfo, getListReplyInfo, htmlToPlainText } from '../lib/Utils/messages.js';
 import { extractRemoteMedia, extractRemoteMediaFiles, htmlToWhatsAppText, stripUnverifiableMedia } from '../lib/Utils/rich-html.js';
@@ -1189,6 +1190,47 @@ mockSock.ev.flush();
 assert.equal(detectedViewOnce.length, 2);
 await assert.rejects(() => mockSock.sendHtml('254700000000@s.whatsapp.net', '  '), /non-empty HTML content/);
 await assert.rejects(() => mockSock.sendRichHtml('254700000000@s.whatsapp.net', '  '), /non-empty HTML content/);
+
+// Standard HTML delivery should never require a network connection or rich relay
+// when the underlying native message sender is stubbed.
+const htmlSocket = makeMessagesSocket({
+  ...DEFAULT_CONNECTION_CONFIG,
+  auth: mockSock.authState,
+  versionReady: new Promise(() => {})
+});
+try {
+  const sent = [];
+  const chat = '254700000000@s.whatsapp.net';
+  const quoted = { key: { id: 'original', remoteJid: chat } };
+  htmlSocket.sendMessage = async (jid, content, options) => {
+    const message = { key: { id: String(sent.length + 1), remoteJid: jid }, content, options };
+    sent.push(message);
+    return message;
+  };
+  const delivered = await htmlSocket.sendHtml(chat, '<h1>Ready</h1><a href="https://example.com">Open</a>', {
+    textOnly: true,
+    quoted
+  });
+  assert.strictEqual(delivered, sent[0]);
+  assert.deepEqual(sent[0].content, { text: '*Ready*\nOpen (https://example.com)' });
+  assert.deepEqual(sent[0].options, { quoted });
+
+  await htmlSocket.sendRichHtml(chat, {
+    textOnly: true,
+    tabs: [{ html: '<p>First tab</p>' }, { html: '<p>Second tab</p>' }]
+  });
+  assert.deepEqual(sent[1].content, { text: 'First tab\n\nSecond tab' });
+
+  await htmlSocket.sendBotHtml(chat, '<img src="https://example.com/media.png">', {
+    textOnly: true,
+    resolveMedia: false
+  });
+  assert.match(sent[2].content.text, /https:\/\/example\.com\/media\.png/);
+  assert.equal(sent.length, 3);
+  await assert.rejects(() => htmlSocket.sendHtml(chat, '  ', { textOnly: true }), /require text or media/);
+} finally {
+  await htmlSocket.end();
+}
 
 // Reaction send must reject bad input
 await assert.rejects(() => mockSock.sendReaction('254700000000@s.whatsapp.net', undefined, '👍'), /requires a message key/);
