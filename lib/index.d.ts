@@ -64,6 +64,9 @@ export interface WASocket {
   sendNewsletterMessage: (jid: string, content: any, options?: any) => Promise<any>
   sendChannelMessage: (jid: string, content: any, options?: any) => Promise<any>
   sendMetaAIMessage: (jid: string, content: any, options?: any) => Promise<any>
+  addMetaAIToGroup: (jid: string) => Promise<MetaAIGroupAddResult>
+  removeMetaAIFromGroup: (jid: string) => Promise<MetaAIGroupRemoveResult>
+  isMetaAIInGroup: (jid: string) => Promise<boolean>
   sendReaction: (jid: string, key: any, text: string, options?: any) => Promise<any>
   removeReaction: (jid: string, key: any, options?: any) => Promise<any>
   sendPollVote: (jid: string, pollVote: any) => Promise<any>
@@ -179,6 +182,26 @@ export declare function resolveStatusParticipant(socket: any, key: any): Promise
 export declare function markStatusesRead(socket: any, messages: any[], options?: StatusReadOptions): Promise<StatusReadResult>
 export declare function markStatusRead(socket: any, message: any, options?: StatusReadOptions): Promise<boolean>
 export declare const STATUS_JID: 'status@broadcast'
+/** Meta AI phone-number identity (1:1 chats / mentions). */
+export declare const META_AI_JID: '13135550002@c.us'
+/** Meta AI bot participant identity it joins groups with. The group-info IQ omits it from participants. */
+export declare const META_AI_BOT_JID: '867051314767696@bot'
+
+export interface MetaAIGroupAddResult {
+  /** raw server status, e.g. '200' added, '409' already a member, '403' refused, '401' not admin */
+  status: string
+  /** true when this call added Meta AI (status '200') */
+  added: boolean
+  /** true when Meta AI was already in the group (status '409') */
+  alreadyMember: boolean
+}
+
+export interface MetaAIGroupRemoveResult {
+  /** raw server status, e.g. '200' removed, '401' not admin */
+  status: string
+  /** true when this call removed Meta AI (status '200') */
+  removed: boolean
+}
 export declare function htmlToPlainText(html: string, options?: { maxLength?: number }): string
 export declare function htmlToWhatsAppText(html: string, options?: { maxLength?: number; keepMedia?: 'link' | 'drop' }): string
 export declare function extractRemoteMedia(html: string): string[]
@@ -187,6 +210,13 @@ export declare function stripUnverifiableMedia(html: string): { html: string; re
 export declare function htmlTrustedHosts(html: string | string[], extra?: string | string[]): string[]
 export declare function downloadRemoteHtmlMedia(url: string): Promise<{ buffer: Uint8Array; mimetype: string; fileName: string }>
 export declare function generateBotHtmlResponse(html: string | BotHtmlOptions, options?: BotHtmlOptions): any
+/**
+ * Experimental: build the AI rich-response payload behind
+ * `sendMessage(jid, { linkedText: 'Visit [Example](https://example.com)' })`,
+ * whose Markdown links render as blue clickable text on Android
+ * (WhatsApp Web shows the raw Markdown).
+ */
+export declare function linkedTextToAIRichResponse(text: string): any
 
 export interface ViewOnceMessageMetadata {
   chatJid?: string

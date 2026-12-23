@@ -6,10 +6,10 @@ import { assertUserPresenceSubscriptionJid } from '../lib/Socket/chats.js';
 import { extractCommunityMetadata } from '../lib/Socket/communities.js';
 import { makeMessagesSocket } from '../lib/Socket/messages-send.js';
 import { WebSocketClient } from '../lib/Socket/Client/websocket.js';
-import { BOT_HTML_RENDERING_CONFIG, createFakeContact, generateBotHtmlResponse, generateVCard, generateWAMessage, generateWAMessageContent, generateWAMessageFromContent, getButtonReplyInfo, getCtaReplyInfo, getListReplyInfo, htmlToPlainText } from '../lib/Utils/messages.js';
+import { BOT_HTML_RENDERING_CONFIG, createFakeContact, generateBotHtmlResponse, generateVCard, generateWAMessage, generateWAMessageContent, generateWAMessageFromContent, getButtonReplyInfo, getCtaReplyInfo, getListReplyInfo, htmlToPlainText, linkedTextToAIRichResponse } from '../lib/Utils/messages.js';
 import { extractRemoteMedia, extractRemoteMediaFiles, htmlToWhatsAppText, stripUnverifiableMedia } from '../lib/Utils/rich-html.js';
 import { downloadRemoteHtmlMedia } from '../lib/Utils/rich-html-media.js';
-import makeWASocket, { createJidResolver, decryptPollVote, DEFAULT_CONNECTION_CONFIG, DEFAULT_PAIRING_CODE, encryptPollVote, filterOptInRecipients, getContentType, getPreferredStatusParticipant, isOwnStatus, isViewableStatus, makeWASocketWithLatestVersion, markStatusRead, markStatusesRead, normalizeGroupJid, normalizeJid, normalizeMessageContent, normalizeNewsletterJid, normalizePairingCode, normalizePhoneNumber, resolvePairingCode, resolveStatusParticipant, sha256, shouldShowPairingPushNotification, STATUS_JID, useMultiFileAuthState } from '../lib/index.js';
+import makeWASocket, { createJidResolver, decryptPollVote, DEFAULT_CONNECTION_CONFIG, DEFAULT_PAIRING_CODE, encryptPollVote, filterOptInRecipients, getContentType, getPreferredStatusParticipant, isOwnStatus, isViewableStatus, makeWASocketWithLatestVersion, markStatusRead, markStatusesRead, META_AI_BOT_JID, normalizeGroupJid, normalizeJid, normalizeMessageContent, normalizeNewsletterJid, normalizePairingCode, normalizePhoneNumber, resolvePairingCode, resolveStatusParticipant, sha256, shouldShowPairingPushNotification, STATUS_JID, useMultiFileAuthState } from '../lib/index.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1108,6 +1108,24 @@ assert.equal(forwardedMsg.extendedTextMessage.contextInfo.isForwarded, true);
 assert.equal(forwardedMsg.extendedTextMessage.contextInfo.forwardingScore, 999);
 assert.equal(forwardedMsg.extendedTextMessage.contextInfo.forwardedNewsletterMessageInfo.newsletterJid, '120363322464215140@newsletter');
 
+// linkedText (experimental): Markdown links ride the bot-forwarded AI
+// rich-response envelope so Android renders the label as blue clickable
+// text; WhatsApp Web shows the raw Markdown.
+const linkedMsg = await generateWAMessageContent({
+  linkedText: 'Visit [Example](https://example.com) for more info'
+}, {});
+const linkedRich = linkedMsg.botForwardedMessage.message.richResponseMessage;
+assert.equal(linkedRich.messageType, 1);
+assert.equal(linkedRich.submessages.length, 1);
+assert.equal(linkedRich.submessages[0].messageType, 2);
+assert.equal(linkedRich.submessages[0].messageText, 'Visit [Example](https://example.com) for more info');
+assert.equal(linkedRich.contextInfo.isForwarded, true);
+assert.equal(linkedRich.contextInfo.forwardOrigin, 4);
+assert.deepEqual(linkedRich.contextInfo.forwardedAiBotMessageInfo, { botJid: '867051314767696@bot' });
+assert.throws(() => linkedTextToAIRichResponse('Visit Example for more info'), /Markdown link/);
+assert.throws(() => linkedTextToAIRichResponse(''), /non-empty/);
+await assert.rejects(() => generateWAMessageContent({ linkedText: 'no link here' }, {}), /Markdown link/);
+
 // Test contact and fake contact helpers on socket
 assert.ok(typeof mockSock.sendContact === 'function');
 assert.ok(typeof mockSock.sendFakeContact === 'function');
@@ -1124,6 +1142,10 @@ assert.ok(typeof mockSock.onViewOnceMessage === 'function');
 assert.ok(typeof mockSock.sendNewsletterMessage === 'function');
 assert.ok(typeof mockSock.sendChannelMessage === 'function');
 assert.ok(typeof mockSock.sendMetaAIMessage === 'function');
+assert.ok(typeof mockSock.addMetaAIToGroup === 'function');
+assert.ok(typeof mockSock.removeMetaAIFromGroup === 'function');
+assert.ok(typeof mockSock.isMetaAIInGroup === 'function');
+assert.equal(META_AI_BOT_JID, '867051314767696@bot');
 assert.ok(typeof mockSock.sendGroupMessage === 'function');
 assert.ok(typeof mockSock.sendHtml === 'function');
 assert.ok(typeof mockSock.sendBotHtml === 'function');
@@ -1135,6 +1157,10 @@ assert.ok(typeof mockSock.getLinkedDevices === 'function');
 await assert.rejects(() => mockSock.sendNewsletterMessage('254700000000@s.whatsapp.net', { text: 'hi' }), /@newsletter JID/);
 await assert.rejects(() => mockSock.sendChannelMessage('254700000000@s.whatsapp.net', { text: 'hi' }), /@newsletter JID/);
 await assert.rejects(() => mockSock.sendMetaAIMessage('254700000000@s.whatsapp.net', { text: 'hi' }), /Meta AI @bot JID/);
+// Meta AI group helpers reject non-group JIDs before any query is sent
+await assert.rejects(() => mockSock.addMetaAIToGroup('254700000000@s.whatsapp.net'), /group jid/);
+await assert.rejects(() => mockSock.removeMetaAIFromGroup('254700000000@s.whatsapp.net'), /group jid/);
+await assert.rejects(() => mockSock.isMetaAIInGroup('254700000000@s.whatsapp.net'), /group jid/);
 await assert.rejects(() => mockSock.sendGroupMessage('254700000000@s.whatsapp.net', { text: 'hi' }), /@g.us JID/);
 assert.throws(() => mockSock.onViewOnceMessage(), /requires a callback/);
 const detectedViewOnce = [];
@@ -1486,4 +1512,4 @@ try {
   await rm(authDir, { recursive: true, force: true });
 }
 
-console.log('Feature tests passed: buttons, interactive CTA rows, native lists, list/CTA reply parsing, reactions, edits, polls/quizzes, poll votes, subscription guards, group participant/v2 functions, channel/group aliases, normalized JIDs, forwarded reply options, contact/fake-contact, status/newsletter, linked-device helpers, reconnect wrapper overrides, community/group response parsing, JID/content helpers, auth round-trip, and auto status-view helpers.');
+console.log('Feature tests passed: buttons, interactive CTA rows, native lists, list/CTA reply parsing, reactions, edits, polls/quizzes, poll votes, subscription guards, group participant/v2 functions, channel/group aliases, Meta AI group helpers, linkedText rich response, normalized JIDs, forwarded reply options, contact/fake-contact, status/newsletter, linked-device helpers, reconnect wrapper overrides, community/group response parsing, JID/content helpers, auth round-trip, and auto status-view helpers.');

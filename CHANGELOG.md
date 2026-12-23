@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Meta AI group helpers: `addMetaAIToGroup` / `removeMetaAIFromGroup` / `isMetaAIInGroup`, plus the exported `META_AI_BOT_JID` (`867051314767696@bot`) participant identity Meta AI joins groups with. The group-info IQ omits that participant from `groupMetadata().participants` (the server-reported `size` still counts it), so `isMetaAIInGroup` checks for the hidden participant; `addMetaAIToGroup` maps the raw server status to `added` (`'200'`) / `alreadyMember` (`'409'`).
+- Experimental `linkedText` message content (`sendMessage(jid, { linkedText: 'Visit [Example](https://example.com)' })`): Markdown links ride the bot-forwarded AI rich-response envelope so Android renders the label as blue clickable text. WhatsApp Web shows the raw Markdown — client-gated, phone-test before relying on it. Builder exported as `linkedTextToAIRichResponse`.
+
 ## 5.0.1 (2026-12-16)
 
 ### Fixes / improvements
