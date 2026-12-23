@@ -59,8 +59,19 @@ export interface WASocket {
   sendBotHtml: (jid: string, html: string | BotHtmlOptions, options?: BotHtmlOptions) => Promise<any>
   sendRichHtml: (jid: string, content: BotHtmlOptions | string, options?: BotHtmlOptions) => Promise<any>
   sendRichHtmlMessage: (jid: string, content: BotHtmlOptions | string, options?: BotHtmlOptions) => Promise<any>
-  sendMessage: (jid: string, content: any, options?: any) => Promise<any>
-  sendGroupMessage: (jid: string, content: any, options?: any) => Promise<any>
+  sendMessage: (jid: string, content: any, options?: SendMessageOptions) => Promise<any>
+  sendGroupMessage: (jid: string, content: any, options?: SendMessageOptions) => Promise<any>
+  /** Post to a group's status. Equivalent to sendMessage(jid, content, { groupStatus: true }). */
+  sendGroupStatus: (jid: string, content: any, options?: SendMessageOptions) => Promise<any>
+  /** Update your About. Dual-writes the MEX text-status store and the legacy status IQ; '' clears it. */
+  updateProfileStatus: (status: string) => Promise<void>
+  /**
+   * Subscribe to live view/reaction counter updates for a channel. Updates
+   * arrive as 'newsletter.live-update' events (NewsletterLiveUpdate) until
+   * the returned duration lapses; subscribe again to keep them coming.
+   */
+  subscribeNewsletterUpdates: (jid: string) => Promise<{ duration: string } | null>
+  subscribeChannelUpdates: (jid: string) => Promise<{ duration: string } | null>
   sendNewsletterMessage: (jid: string, content: any, options?: any) => Promise<any>
   sendChannelMessage: (jid: string, content: any, options?: any) => Promise<any>
   sendMetaAIMessage: (jid: string, content: any, options?: any) => Promise<any>
@@ -187,6 +198,43 @@ export declare function stripUnverifiableMedia(html: string): { html: string; re
 export declare function htmlTrustedHosts(html: string | string[], extra?: string | string[]): string[]
 export declare function downloadRemoteHtmlMedia(url: string): Promise<{ buffer: Uint8Array; mimetype: string; fileName: string }>
 export declare function generateBotHtmlResponse(html: string | BotHtmlOptions, options?: BotHtmlOptions): any
+
+export interface SendMessageOptions {
+  /** Send to a group as a group status (posts are wrapped in groupStatusMessageV2). */
+  groupStatus?: boolean
+  quoted?: any
+  statusJidList?: string[]
+  useCachedGroupMetadata?: boolean
+  ephemeralExpiration?: number
+  [key: string]: any
+}
+
+/** One channel post record, as parsed from fetch results and live updates. */
+export interface NewsletterMessageRecord {
+  id?: string
+  /** Server-assigned id (`server_id` attr) — use this for reactions/deletes. */
+  serverId?: string
+  type?: string
+  messageTimestamp?: number
+  views?: number
+  reactions: Array<{ code: string; count: number }>
+  /** Decoded proto.Message from <plaintext>, when present and decodable. */
+  message?: any
+  raw: any
+}
+
+/** Payload of the 'newsletter.live-update' event. */
+export interface NewsletterLiveUpdate {
+  /** Channel JID the update came from. */
+  id: string
+  messages: NewsletterMessageRecord[]
+}
+
+export declare function parseNewsletterMessageRecord(node: any): NewsletterMessageRecord
+export declare function parseNewsletterMessageRecords(container: any): NewsletterMessageRecord[]
+export declare function wrapGroupStatusMessage(message: any): any
+export declare function hasGroupStatusWrapper(message: any): boolean
+export declare function isGroupStatusAddon(message: any): boolean
 
 export interface ViewOnceMessageMetadata {
   chatJid?: string

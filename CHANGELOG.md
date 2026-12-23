@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `updateProfileStatus` now dual-writes the profile About: MEX `xwa2_update_text_status` first, then the legacy `xmlns="status"` IQ, so the About sticks on newer clients and phones alike. A gating-type MEX failure falls back to the legacy write alone; `''` clears both stores.
+- Newsletter live updates: `subscribeNewsletterUpdates` / `subscribeChannelUpdates` subscriptions now surface pushed counter updates as `newsletter.live-update` events with parsed post records (`serverId`, `views`, `reactions`, decoded `message`). `parseNewsletterMessageRecord(s)` are exported for parsing fetch results the same way.
+- Group status send: `sendGroupStatus(jid, content, options)` and the `sendMessage` `{ groupStatus: true }` option wrap posts in `groupStatusMessageV2`, set `contextInfo.isGroupStatus`, and add the `<meta is_group_status="true"/>` stanza node. Addons (reactions, deletes, …) stay unwrapped. `wrapGroupStatusMessage`, `hasGroupStatusWrapper`, and `isGroupStatusAddon` are exported.
+
 ## 5.0.1 (2026-12-16)
 
 ### Fixes / improvements
