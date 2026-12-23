@@ -66,8 +66,8 @@ export interface WASocket {
   sendMetaAIMessage: (jid: string, content: any, options?: any) => Promise<any>
   sendReaction: (jid: string, key: any, text: string, options?: any) => Promise<any>
   removeReaction: (jid: string, key: any, options?: any) => Promise<any>
+  sendStickerReaction: ((key: any, stickers: any, options?: StickerReactionOptions) => Promise<string[]>) & ((jid: string, key: any, stickers: any, options?: StickerReactionOptions) => Promise<string[]>)
   sendPollVote: (jid: string, pollVote: any) => Promise<any>
-  sendStickerReaction: (jid: string, key: any, sticker: any, options?: StickerReactionOptions) => Promise<any>
   sendStatus: (content: any, recipientJids?: string[], options?: any) => Promise<any>
   downloadViewOnce: (message: any, type?: 'buffer' | 'stream' | string, options?: any) => Promise<any>
   onViewOnceMessage: (handler: (metadata: ViewOnceMessageMetadata) => void | Promise<void>) => () => void
@@ -270,7 +270,29 @@ export interface StickerReactionOptions {
   width?: number
   height?: number
   [key: string]: any
+  /** how many sticker reactions to add (1 to 30, default 1) */
+  count?: number
+  /** wait between two reactions in ms (default 0) */
+  delayMs?: number
+  /** force the animated flag; by default it is read from the webp itself */
+  animated?: boolean
+  /** alias for `animated` */
+  isAnimated?: boolean
+  /** photos, GIFs and short videos given as a Buffer are turned into a sticker first (default true) */
+  convert?: boolean | { size?: number; fps?: number; maxSeconds?: number; ffmpegPath?: string }
+  ffmpegPath?: string
+  upload?: (...args: any[]) => Promise<any>
+  jid?: string
+  useCachedGroupMetadata?: boolean
+  relayOptions?: Record<string, any>
 }
+
+export declare const MAX_STICKER_REACTIONS: number
+export declare function isWebp(data: any): boolean
+export declare function isAnimatedWebp(data: any): boolean
+export declare function makeStickerWebp(data: any, options?: any): Promise<{ data: Buffer; isAnimated: boolean }>
+export declare function prepareStickerReactionSticker(sticker: any, options?: any): Promise<any>
+export declare function buildStickerReaction(sticker: any, key: any): any
 
 export declare function prepareAudioStickerMessage(content: {
   audioSticker?: {

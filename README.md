@@ -319,6 +319,12 @@ await socket.sendReaction(jid, message.key, '👍')
 // Remove a reaction (send an empty string)
 await socket.removeReaction(jid, message.key)
 
+// Sticker reactions (one or more stickers / photos attached to a message)
+await socket.sendStickerReaction(message.key, stickerBuffer)
+await socket.sendStickerReaction(message.key, [stickerA, stickerB], { count: 16, delayMs: 300 })
+// The jid-first signature also works, and already-uploaded stickerMessage objects are accepted
+await socket.sendStickerReaction(jid, message.key, { stickerMessage }, { count: 1 })
+
 // Edit a previously sent text message
 await socket.editMessage(jid, message.key, { text: 'Corrected text' })
 
@@ -359,6 +365,8 @@ await socket.sendPollVote(jid, {
 ```
 
 `encryptPollVote` / `decryptPollVote` are exported for custom flows. Incoming votes are decrypted with the LID/PN fallback matrix, so votes in LID-addressed groups aggregate correctly.
+
+`sendStickerReaction` returns the IDs of the sent reaction messages and caps `count` at `MAX_STICKER_REACTIONS` (30). Static and animated WebP buffers are uploaded as-is (animated WebP stays animated); photos need the optional `sharp` package and GIFs/short videos need `ffmpeg` on the host to be converted into stickers first, or pass `convert: false` to disable conversion. You can also use `socket.sendMessage(jid, { react: { key: message.key, sticker: stickerBuffer } })` for a single sticker reaction. `buildStickerReaction`, `prepareStickerReactionSticker`, `isWebp`, `isAnimatedWebp`, and `makeStickerWebp` are exported for custom flows.
 
 ### 6. Status & Newsletter
 
