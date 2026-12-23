@@ -142,6 +142,29 @@ await socket.sendMessage(jid, {
 
 Incoming sound stickers normalize to `message.stickerMessage` with `message.stickerMessage.audioMessage`. Use `downloadMediaMessage({ key, message: { audioMessage: stickerMessage.audioMessage } })` to fetch the clip.
 
+## Sticker Packs
+
+`sendStickerPack` (or a `stickerPack` message content) sends a whole pack — up to 60 stickers plus a cover/tray icon — as a `stickerPackMessage` recipients can open and save. `name` and `publisher` are both required. Stickers must be WebP (at most 1 MB each; other image formats are converted only when the optional `sharp` peer is installed, otherwise they are rejected before upload). The cover must be a PNG unless `sharp` or `jimp` is installed. Sticker packs cannot be sent to channels.
+
+```js
+const { message, stickerPackId } = await socket.sendStickerPack(jid, {
+  name: 'Cats',
+  publisher: 'Me',
+  cover: { url: './cover.png' },
+  stickers: [
+    { data: { url: './cat-1.webp' }, emojis: ['cat'] },
+    { data: webpBuffer, accessibilityLabel: 'a cat' }
+  ]
+})
+
+// equivalent content form
+await socket.sendMessage(jid, {
+  stickerPack: { name: 'Cats', publisher: 'Me', cover: coverPng, stickers: [{ data: webpBuffer }] }
+})
+```
+
+`downloadMediaMessage` on a received pack returns the pack ZIP. When `sharp` is installed, a 2x2 preview thumbnail is rendered and uploaded with the pack, encrypted under the pack's own media key like WhatsApp Web does.
+
 ## Chat Themes / Group Wallpaper
 
 `chatTheme` sends the WhatsApp chat-theme protocol message used to set a group wallpaper. Theme IDs and wallpaper IDs depend on the WhatsApp client version, so unsupported IDs or older clients may ignore the message.
@@ -261,6 +284,16 @@ socket.ev.on('messages.upsert', ({ messages }) => {
   if (cta) {
     console.log(`Row tapped: ${cta.type} / ${cta.id ?? cta.url ?? cta.phoneNumber ?? ''}`)
   }
+})
+```
+
+A limited-time offer card can be attached with `limitedTimeOffer`. The offer is sent unwrapped in `messageParamsJson`, and a `cta_copy` row duplicating the offer's code is dropped so the message is not double-specified (a raw `messageParamsJson` already carrying `limited_time_offer` is preserved as-is, with the same duplicate removal). Note that live checks from a consumer (non-business) sender saw no offer card render on the receiving phone, so card display may be commerce-gated on the sender — the payload is shaped correctly, but do not rely on the card appearing for consumer accounts.
+
+```js
+await socket.sendInteractiveRows(jid, {
+  text: 'Sale ends soon',
+  limitedTimeOffer: { text: '10% off', url: 'https://example.com/sale', copyCode: 'EAGLE10' },
+  interactiveRows: [{ type: 'quick_reply', id: 'shop', displayText: 'Shop' }]
 })
 ```
 
@@ -714,7 +747,7 @@ Server-side recovery of a view-once item after the media was consumed or expired
 
 ## Protocol-gated features
 
-Reporting-token helpers (`getMessageReportingToken`, `shouldIncludeReportingToken`) are included, but a full `reportSpam` action is not: no verified IQ shape was available in this fork's captures. Channel scheduled posts, channel poll votes, channel view receipts, Close Friends list management, and sticker save/packs app-state patches are also intentionally omitted rather than guessed. If you have a packet capture from a real client for any of these, they can be added without inventing wire formats.
+Reporting-token helpers (`getMessageReportingToken`, `shouldIncludeReportingToken`) are included, but a full `reportSpam` action is not: no verified IQ shape was available in this fork's captures. Channel scheduled posts, channel poll votes, channel view receipts, Close Friends list management, and sticker save app-state patches are also intentionally omitted rather than guessed. If you have a packet capture from a real client for any of these, they can be added without inventing wire formats.
 
 ## Development checks
 

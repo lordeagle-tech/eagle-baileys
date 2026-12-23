@@ -46,6 +46,10 @@ export interface WASocket {
     album: any
     messages: any[]
   }>
+  sendStickerPack: (jid: string, pack: StickerPackOptions, options?: any) => Promise<{
+    message: any
+    stickerPackId: string | undefined
+  }>
   createCallLink: (type: 'audio' | 'video', event?: { startTime: number }, timeoutMs?: number) => Promise<string | undefined>
   updateCallPrivacy: (value: 'all' | 'known') => Promise<void>
   requestPairingCode: (phoneNumber: string, customPairingCode?: string) => Promise<string>
@@ -161,6 +165,48 @@ export interface BotHtmlOptions {
   onRichResponseError?: (code: string | undefined, key: any, update: any) => void
   [key: string]: any
 }
+
+export interface StickerPackSticker {
+  /** WebP image, at most 1 MB. Other formats are converted only when sharp is installed. */
+  data: any
+  /** Emojis the sticker stands for; the pack can carry at most 180 in total. */
+  emojis?: string[]
+  accessibilityLabel?: string
+}
+
+export interface StickerPackOptions {
+  name: string
+  /** Required: shown with the pack. */
+  publisher: string
+  /** Tray icon / cover. PNG, or any image when sharp or jimp is installed. Alias: trayIcon. */
+  cover?: any
+  trayIcon?: any
+  /** 1 to 60 stickers. */
+  stickers: StickerPackSticker[]
+  description?: string
+  caption?: string
+  /** Letters, digits, `.`, `_` and `-`; a random ID is used when not set. Alias: stickerPackId. */
+  packId?: string
+  stickerPackId?: string
+}
+
+export interface LimitedTimeOfferOptions {
+  text: string
+  url?: string
+  copyCode?: string
+  couponCode?: string
+  code?: string
+  expirationTime?: number
+  expiration?: number
+}
+
+export declare function prepareStickerPackMessage(pack: StickerPackOptions, options: any): Promise<any>
+export declare const MAX_STICKERS_PER_PACK: number
+export declare const MAX_STICKER_PACK_EMOJIS: number
+export declare const MAX_STICKER_PACK_ENTRY_BYTES: number
+export declare function buildStoredZip(entries: Array<{ name: string; data: Uint8Array }>): Uint8Array
+export declare function isWebp(buffer: Uint8Array): boolean
+export declare function isAnimatedWebp(buffer: Uint8Array): boolean
 
 export interface StatusReadOptions {
   type?: 'read' | 'read-self'
