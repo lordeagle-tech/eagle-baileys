@@ -4,6 +4,8 @@
 
 ### Added
 - Sticker reactions: `socket.sendStickerReaction(jid, key, sticker)` and the `stickerReact` message content, sent as a `stickerMessage` with a `STICKER_ANNOTATION` (11) message association plus the `sticker_annotation` stanza meta node required for clients to render it.
+- Meta AI group helpers: `addMetaAIToGroup` / `removeMetaAIFromGroup` / `isMetaAIInGroup`, plus the exported `META_AI_BOT_JID` (`867051314767696@bot`) participant identity Meta AI joins groups with. The group-info IQ omits that participant from `groupMetadata().participants` (the server-reported `size` still counts it), so `isMetaAIInGroup` checks for the hidden participant; `addMetaAIToGroup` maps the raw server status to `added` (`'200'`) / `alreadyMember` (`'409'`).
+- Experimental `linkedText` message content (`sendMessage(jid, { linkedText: 'Visit [Example](https://example.com)' })`): Markdown links ride the bot-forwarded AI rich-response envelope so Android renders the label as blue clickable text. WhatsApp Web shows the raw Markdown — client-gated, phone-test before relying on it. Builder exported as `linkedTextToAIRichResponse`.
 
 ### Fixed
 - Timed poll `endTime` is now converted from the documented unix seconds to the protobuf's unix milliseconds (previously passed raw, so timed polls rendered as already ended). Millisecond or past values are rejected with a 400.

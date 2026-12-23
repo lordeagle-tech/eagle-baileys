@@ -446,6 +446,18 @@ For an account where Meta AI is available, `sendMetaAIMessage` routes a prompt t
 await socket.sendMetaAIMessage(metaAiJid, 'Summarize this text')
 ```
 
+Meta AI can also join a group as a participant, the same way the phone's group-info "Add Meta AI" does. It joins under its bot identity (`META_AI_BOT_JID`, `867051314767696@bot`) — not its phone-number JID. The linked account generally needs to be a group admin, and availability is account/region gated by WhatsApp; a refusal comes back as a non-`'200'` status rather than a throw:
+
+```js
+const { status, added, alreadyMember } = await socket.addMetaAIToGroup(groupJid)
+// status '200' = added, '409' = already a member, anything else = refused
+
+const { removed } = await socket.removeMetaAIFromGroup(groupJid)
+const present = await socket.isMetaAIInGroup(groupJid)
+```
+
+Note the group-info IQ omits the `@bot` participant from its participant list, so Meta AI never shows up in `groupMetadata().participants` even when it is in the group (the server-reported `size` still counts it). `isMetaAIInGroup` accounts for that hidden participant; for certainty, `addMetaAIToGroup()`'s `alreadyMember` (`'409'`) is the server's own answer.
+
 Numeric channel and group IDs can be normalized explicitly:
 
 ```js
@@ -512,6 +524,18 @@ await socket.sendRichHtml(jid, {
 ```
 
 `sendRichHtmlMessage` is an alias for `sendRichHtml`. Use `htmlToPlainText(html)` if you want to build the fallback yourself, and pass `primitive: 'FOAHtmlPrimitiveDemoDONOTUSE'` only if you explicitly need the legacy internal envelope.
+
+#### Experimental: blue linked text (`linkedText`)
+
+A normal text message can only auto-link a visible URL — `extendedTextMessage` has no inline-link entity. `linkedText` sends text with Markdown links through the same bot-forwarded AI rich-response envelope as the HTML cards, so the label renders as blue clickable text:
+
+```js
+await socket.sendMessage(jid, {
+  linkedText: 'Visit [Example](https://example.com) for more info'
+})
+```
+
+This is experimental and client-gated: Android renders the blue link, WhatsApp Web shows the raw Markdown (`[Example](https://example.com)`). Phone-test on your target clients before relying on it. The payload builder is also exported as `linkedTextToAIRichResponse(text)`; it requires at least one `[label](https://...)` Markdown link and rejects malformed URLs instead of sending a dead link.
 
 ### 8. Linked Devices
 
