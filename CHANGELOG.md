@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Sticker packs: `socket.sendStickerPack(jid, pack)` and the `stickerPack` message content send a `stickerPackMessage` (1–60 stickers plus cover/tray icon). `name` and `publisher` are required; stickers must be WebP at most 1 MB each (other formats convert only when the optional `sharp` peer is installed, otherwise they are rejected before upload), with WA Web's limits enforced (60 stickers, 180 emojis total, no channels, no duplicate stickers). The pack ZIP uploads under the new `sticker-pack` media type, a sharp-rendered 2x2 preview under `thumbnail-sticker-pack` encrypted with the pack's media key, and `downloadMediaMessage` returns the pack ZIP instead of its thumbnail. Ported from wolfsocket's sticker-pack implementation.
+- Limited-time offer unwrap for interactive rows: `limitedTimeOffer: { text, url?, copyCode?, expirationTime? }` (or a raw `messageParamsJson` carrying `limited_time_offer`) is sent unwrapped, preserving explicit params and dropping any `cta_copy` row that duplicates the offer's copy code. Card rendering may still be commerce-gated on the sender, as wolfsocket's live checks found no card rendering from a consumer account.
+
 ## 5.0.1 (2026-12-16)
 
 ### Fixes / improvements

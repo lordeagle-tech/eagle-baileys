@@ -9,8 +9,8 @@ import { WebSocketClient } from '../lib/Socket/Client/websocket.js';
 import { BOT_HTML_RENDERING_CONFIG, createFakeContact, generateBotHtmlResponse, generateVCard, generateWAMessage, generateWAMessageContent, generateWAMessageFromContent, getButtonReplyInfo, getCtaReplyInfo, getListReplyInfo, htmlToPlainText } from '../lib/Utils/messages.js';
 import { extractRemoteMedia, extractRemoteMediaFiles, htmlToWhatsAppText, stripUnverifiableMedia } from '../lib/Utils/rich-html.js';
 import { downloadRemoteHtmlMedia } from '../lib/Utils/rich-html-media.js';
-import makeWASocket, { createJidResolver, decryptPollVote, DEFAULT_CONNECTION_CONFIG, DEFAULT_PAIRING_CODE, encryptPollVote, filterOptInRecipients, getContentType, getPreferredStatusParticipant, isOwnStatus, isViewableStatus, makeWASocketWithLatestVersion, markStatusRead, markStatusesRead, normalizeGroupJid, normalizeJid, normalizeMessageContent, normalizeNewsletterJid, normalizePairingCode, normalizePhoneNumber, resolvePairingCode, resolveStatusParticipant, sha256, shouldShowPairingPushNotification, STATUS_JID, useMultiFileAuthState } from '../lib/index.js';
-import { mkdtemp, rm } from 'node:fs/promises';
+import makeWASocket, { createJidResolver, decryptPollVote, DEFAULT_CONNECTION_CONFIG, DEFAULT_PAIRING_CODE, encryptPollVote, filterOptInRecipients, getContentType, getPreferredStatusParticipant, isOwnStatus, isViewableStatus, makeWASocketWithLatestVersion, buildStoredZip, markStatusRead, MAX_STICKERS_PER_PACK, prepareStickerPackMessage, markStatusesRead, normalizeGroupJid, normalizeJid, normalizeMessageContent, normalizeNewsletterJid, normalizePairingCode, normalizePhoneNumber, resolvePairingCode, resolveStatusParticipant, sha256, shouldShowPairingPushNotification, STATUS_JID, useMultiFileAuthState } from '../lib/index.js';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { makeReconnectableSocket } from '../lib/Socket/index.js';
@@ -1486,4 +1486,154 @@ try {
   await rm(authDir, { recursive: true, force: true });
 }
 
-console.log('Feature tests passed: buttons, interactive CTA rows, native lists, list/CTA reply parsing, reactions, edits, polls/quizzes, poll votes, subscription guards, group participant/v2 functions, channel/group aliases, normalized JIDs, forwarded reply options, contact/fake-contact, status/newsletter, linked-device helpers, reconnect wrapper overrides, community/group response parsing, JID/content helpers, auth round-trip, and auto status-view helpers.');
+// Sticker packs: publisher is required, stickers must be WebP (converted
+// only when sharp is installed), and the pack uploads as an encrypted ZIP
+// under the sticker-pack media type. These buffers carry only the format
+// magic, so the assertions hold with or without sharp/jimp installed.
+const fakeWebp = fill => Buffer.concat([
+  Buffer.from('RIFF'), Buffer.from([16, 0, 0, 0]), Buffer.from('WEBP'), Buffer.alloc(16, fill)
+]);
+const fakeAnimatedWebp = Buffer.concat([
+  Buffer.from('RIFF'), Buffer.from([22, 0, 0, 0]), Buffer.from('WEBPVP8X'),
+  Buffer.from([10, 0, 0, 0, 0x02, 0, 0, 0]), Buffer.alloc(6, 7)
+]);
+const fakePngCover = Buffer.concat([
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 9)
+]);
+const packUploads = [];
+const packOptions = {
+  jid: '254700000001@s.whatsapp.net',
+  upload: async (filePath, { mediaType }) => {
+    packUploads.push({ mediaType, enc: await readFile(filePath) });
+    return { mediaUrl: 'https://mock/media', directPath: `/v/t62.${mediaType}/0.enc` };
+  }
+};
+const stickerPackContent = await generateWAMessageContent({
+  stickerPack: {
+    name: 'Colors',
+    publisher: 'Eagle',
+    description: 'Solid colors',
+    packId: 'colors-pack',
+    cover: fakePngCover,
+    stickers: [
+      { data: fakeWebp(1), emojis: ['red'], accessibilityLabel: 'red square' },
+      { data: fakeAnimatedWebp }
+    ]
+  }
+}, packOptions);
+const sentPack = stickerPackContent.stickerPackMessage;
+assert.equal(sentPack.stickerPackId, 'colors-pack');
+assert.equal(sentPack.name, 'Colors');
+assert.equal(sentPack.publisher, 'Eagle');
+assert.equal(sentPack.packDescription, 'Solid colors');
+assert.equal(sentPack.trayIconFileName, 'colors-pack.png');
+assert.equal(sentPack.directPath, '/v/t62.sticker-pack/0.enc');
+assert.ok(Number(sentPack.stickerPackSize) > 0);
+assert.equal(sentPack.stickers.length, 2);
+assert.match(sentPack.stickers[0].fileName, /\.webp$/);
+assert.equal(sentPack.stickers[0].isAnimated, false);
+assert.deepEqual(sentPack.stickers[0].emojis, ['red']);
+assert.equal(sentPack.stickers[0].accessibilityLabel, 'red square');
+assert.equal(sentPack.stickers[0].mimetype, 'image/webp');
+assert.equal(sentPack.stickers[1].isAnimated, true);
+assert.equal(packUploads[0].mediaType, 'sticker-pack');
+assert.ok(packUploads[0].enc.length > 0);
+assert.ok(proto.Message.encode(stickerPackContent).finish().length > 0);
+
+const basePack = () => ({ name: 'N', publisher: 'P', cover: fakePngCover, stickers: [{ data: fakeWebp(2) }] });
+await assert.rejects(() => prepareStickerPackMessage({ ...basePack(), publisher: '' }, packOptions), /needs a publisher/);
+await assert.rejects(() => prepareStickerPackMessage({ ...basePack(), publisher: undefined }, packOptions), /needs a publisher/);
+await assert.rejects(() => prepareStickerPackMessage({ ...basePack(), name: ' ' }, packOptions), /needs a name/);
+await assert.rejects(() => prepareStickerPackMessage({ ...basePack(), cover: undefined }, packOptions), /needs a cover/);
+await assert.rejects(() => prepareStickerPackMessage({ ...basePack(), stickers: [] }, packOptions), /at least one sticker/);
+await assert.rejects(
+  () => prepareStickerPackMessage({ ...basePack(), stickers: Array.from({ length: MAX_STICKERS_PER_PACK + 1 }, () => ({ data: fakeWebp(3) })) }, packOptions),
+  /at most 60 stickers/
+);
+await assert.rejects(
+  () => prepareStickerPackMessage({ ...basePack(), stickers: [{ data: fakeWebp(4), emojis: Array.from({ length: 181 }, () => 'x') }] }, packOptions),
+  /at most 180 emojis/
+);
+await assert.rejects(
+  () => prepareStickerPackMessage({ ...basePack(), stickers: [{ data: fakeWebp(5) }, { data: fakeWebp(5) }] }, packOptions),
+  /same image/
+);
+await assert.rejects(() => prepareStickerPackMessage({ ...basePack(), packId: '../x' }, packOptions), /packId/);
+await assert.rejects(
+  () => prepareStickerPackMessage(basePack(), { ...packOptions, jid: '123@newsletter' }),
+  /cannot be sent to channels/
+);
+// a renamed non-WebP sticker never uploads as-is: without sharp it is
+// rejected as not WebP, with sharp the unreadable image is rejected
+await assert.rejects(
+  () => prepareStickerPackMessage({ ...basePack(), stickers: [{ data: Buffer.from('not an image at all') }] }, packOptions),
+  /not a WebP image|could not be read as an image/
+);
+const oversizeWebp = Buffer.concat([fakeWebp(6).subarray(0, 12), Buffer.alloc(1024 * 1024)]);
+await assert.rejects(
+  () => prepareStickerPackMessage({ ...basePack(), stickers: [{ data: oversizeWebp }] }, packOptions),
+  /at most 1 MB|over 1048576 bytes/
+);
+assert.throws(
+  () => buildStoredZip([{ name: 'a', data: Buffer.from('1') }, { name: 'a', data: Buffer.from('2') }]),
+  /duplicate ZIP entry/
+);
+assert.equal(buildStoredZip([{ name: 'x', data: Buffer.from('123456789') }]).readUInt32LE(14), 0xcbf43926);
+
+// Limited-time offer: an explicit offer stays unwrapped and a cta_copy
+// duplicating its code is dropped (double-spec unwrap); a plain cta_copy
+// row is left untouched.
+const offerRows = await generateWAMessageContent({
+  text: 'Sale ends soon',
+  limitedTimeOffer: { text: '10% off', url: 'https://example.com/sale', copyCode: 'EAGLE10', expirationTime: 1893456000 },
+  interactiveRows: [
+    { type: 'copy', displayText: 'Copy code', couponCode: 'EAGLE10' },
+    { type: 'copy', displayText: 'Copy other', couponCode: 'OTHER' },
+    { type: 'quick_reply', id: 'shop', displayText: 'Shop' }
+  ]
+}, {});
+const offerFlow = offerRows.interactiveMessage.nativeFlowMessage;
+assert.deepEqual(JSON.parse(offerFlow.messageParamsJson), {
+  limited_time_offer: { text: '10% off', url: 'https://example.com/sale', copy_code: 'EAGLE10', expiration_time: 1893456000 }
+});
+assert.deepEqual(offerFlow.buttons.map(button => button.name), ['cta_copy', 'quick_reply']);
+assert.equal(JSON.parse(offerFlow.buttons[0].buttonParamsJson).coupon_code, 'OTHER');
+assert.ok(proto.Message.encode(offerRows).finish().length > 0);
+
+const rawOfferParams = JSON.stringify({ limited_time_offer: { text: 'Raw offer', copy_code: 'RAW1' }, custom: true });
+const rawOfferRows = await generateWAMessageContent({
+  text: 'Raw offer',
+  messageParamsJson: rawOfferParams,
+  interactiveRows: [
+    { name: 'cta_copy', buttonParamsJson: JSON.stringify({ display_text: 'Copy', copy_code: 'RAW1' }) },
+    { type: 'quick_reply', id: 'ok', displayText: 'Ok' }
+  ]
+}, {});
+assert.equal(rawOfferRows.interactiveMessage.nativeFlowMessage.messageParamsJson, rawOfferParams);
+assert.deepEqual(
+  rawOfferRows.interactiveMessage.nativeFlowMessage.buttons.map(button => button.name),
+  ['quick_reply']
+);
+
+const plainCopyRows = await generateWAMessageContent({
+  text: 'Copy this',
+  interactiveRows: [{ type: 'copy', displayText: 'Copy code', couponCode: 'PLAIN1' }]
+}, {});
+assert.equal(plainCopyRows.interactiveMessage.nativeFlowMessage.messageParamsJson, undefined);
+assert.equal(plainCopyRows.interactiveMessage.nativeFlowMessage.buttons[0].name, 'cta_copy');
+
+const emptyParamsRows = await generateWAMessageContent({
+  text: 'No params',
+  messageParamsJson: '{}',
+  interactiveRows: [{ type: 'quick_reply', id: 'ok', displayText: 'Ok' }]
+}, {});
+assert.equal(emptyParamsRows.interactiveMessage.nativeFlowMessage.messageParamsJson, undefined);
+
+await assert.rejects(() => generateWAMessageContent({
+  text: 'Bad offer',
+  limitedTimeOffer: { copyCode: 'X' },
+  interactiveRows: [{ type: 'quick_reply', id: 'ok', displayText: 'Ok' }]
+}, {}), /limitedTimeOffer\.text/);
+
+
+console.log('Feature tests passed: buttons, interactive CTA rows, native lists, list/CTA reply parsing, reactions, edits, polls/quizzes, poll votes, subscription guards, group participant/v2 functions, channel/group aliases, normalized JIDs, forwarded reply options, contact/fake-contact, status/newsletter, linked-device helpers, reconnect wrapper overrides, community/group response parsing, JID/content helpers, auth round-trip, auto status-view helpers, sticker packs, and limited-time offer unwrap.');
