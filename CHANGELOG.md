@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Sticker reactions: `socket.sendStickerReaction(jid, key, sticker)` and the `stickerReact` message content, sent as a `stickerMessage` with a `STICKER_ANNOTATION` (11) message association plus the `sticker_annotation` stanza meta node required for clients to render it.
+
+### Fixed
+- Timed poll `endTime` is now converted from the documented unix seconds to the protobuf's unix milliseconds (previously passed raw, so timed polls rendered as already ended). Millisecond or past values are rejected with a 400.
+
 ## 5.0.1 (2026-12-16)
 
 ### Fixes / improvements

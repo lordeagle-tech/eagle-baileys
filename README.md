@@ -113,6 +113,18 @@ call.on('ended', reason => console.log('call ended:', reason))
 voip.disconnect()
 ```
 
+## Sticker Reactions
+
+React to a message with a sticker instead of an emoji. The sticker is sent as a `stickerMessage` carrying a `STICKER_ANNOTATION` association to the parent message, with the `sticker_annotation` stanza meta node WhatsApp needs to render it as a reaction:
+
+```js
+await socket.sendStickerReaction(jid, message.key, webpBuffer)
+// or via sendMessage:
+await socket.sendMessage(jid, {
+  stickerReact: { key: message.key, sticker: webpBuffer, isAnimated: true }
+})
+```
+
 ## Sound Stickers
 
 `audioSticker` sends a WebP sticker with an embedded Opus/Ogg audio clip. WhatsApp plays the nested audio when the recipient taps the sticker's audio icon.
@@ -330,7 +342,7 @@ await socket.sendMessage(jid, {
 })
 ```
 
-Timed polls pass `endTime` (seconds), and `allowAddOption` / `hideParticipantName` are supported. Cast a vote with the poll's `messageContextInfo.messageSecret` and the deviceless creator/voter JIDs in the chat's addressing mode (LIDs first in LID chats):
+Timed polls pass `endTime` (unix seconds; converted to the protobuf's milliseconds internally), and `allowAddOption` / `hideParticipantName` are supported. Cast a vote with the poll's `messageContextInfo.messageSecret` and the deviceless creator/voter JIDs in the chat's addressing mode (LIDs first in LID chats):
 
 ```js
 const pollMessage = await socket.sendMessage(jid, {

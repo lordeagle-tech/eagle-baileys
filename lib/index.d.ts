@@ -67,6 +67,7 @@ export interface WASocket {
   sendReaction: (jid: string, key: any, text: string, options?: any) => Promise<any>
   removeReaction: (jid: string, key: any, options?: any) => Promise<any>
   sendPollVote: (jid: string, pollVote: any) => Promise<any>
+  sendStickerReaction: (jid: string, key: any, sticker: any, options?: StickerReactionOptions) => Promise<any>
   sendStatus: (content: any, recipientJids?: string[], options?: any) => Promise<any>
   downloadViewOnce: (message: any, type?: 'buffer' | 'stream' | string, options?: any) => Promise<any>
   onViewOnceMessage: (handler: (metadata: ViewOnceMessageMetadata) => void | Promise<void>) => () => void
@@ -259,6 +260,17 @@ export declare function getContentType(content: any): string | undefined
 export declare function normalizeMessageContent(content: any): any
 export declare function downloadContentFromMessage(message: any, type: string, options?: any): Promise<any>
 export declare function getDevice(id: string): number
+
+export interface StickerReactionOptions {
+  isAnimated?: boolean
+  isAiSticker?: boolean
+  isAvatar?: boolean
+  isLottie?: boolean
+  accessibilityLabel?: string
+  width?: number
+  height?: number
+  [key: string]: any
+}
 
 export declare function prepareAudioStickerMessage(content: {
   audioSticker?: {

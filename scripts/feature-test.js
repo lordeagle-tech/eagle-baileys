@@ -746,9 +746,38 @@ const timedPoll = await generateWAMessageContent({
     hideParticipantName: true
   }
 }, {});
-assert.equal(timedPoll.pollCreationMessage.endTime, 1799999999);
+// API takes unix seconds; the protobuf field is unix milliseconds
+assert.equal(timedPoll.pollCreationMessage.endTime, 1799999999000);
 assert.equal(timedPoll.pollCreationMessage.allowAddOption, true);
 assert.equal(timedPoll.pollCreationMessage.hideParticipantName, true);
+
+await assert.rejects(() => generateWAMessageContent({
+  poll: { name: 'Meeting', values: ['Today', 'Tomorrow'], endTime: 1799999999000 }
+}, {}), /unix seconds, not milliseconds/);
+
+await assert.rejects(() => generateWAMessageContent({
+  poll: { name: 'Meeting', values: ['Today', 'Tomorrow'], endTime: 1000000000 }
+}, {}), /must be in the future/);
+
+// Sticker reactions: stickerMessage + STICKER_ANNOTATION association
+const stickerReaction = await generateWAMessageContent({
+  stickerReact: {
+    key: { remoteJid: '123@g.us', fromMe: false, id: 'PARENT1', participant: '456@s.whatsapp.net' },
+    sticker: Buffer.from('mock-webp-sticker')
+  }
+}, {
+  upload: async () => ({ mediaUrl: 'https://mock/media', directPath: 'mock-path' })
+});
+assert.ok(stickerReaction.stickerMessage, 'sticker reaction must carry a stickerMessage');
+assert.equal(
+  stickerReaction.messageContextInfo.messageAssociation.associationType,
+  proto.MessageAssociation.AssociationType.STICKER_ANNOTATION
+);
+assert.equal(stickerReaction.messageContextInfo.messageAssociation.parentMessageKey.id, 'PARENT1');
+
+await assert.rejects(() => generateWAMessageContent({
+  stickerReact: { sticker: Buffer.from('mock-webp-sticker') }
+}, {}), /stickerReact needs the key/);
 
 // Poll voting: encrypt/decrypt round trip with LID and phone-number addressing
 const pollEncKey = new Uint8Array(32).fill(5);
