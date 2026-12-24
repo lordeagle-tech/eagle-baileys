@@ -113,6 +113,18 @@ call.on('ended', reason => console.log('call ended:', reason))
 voip.disconnect()
 ```
 
+## Sticker Reactions
+
+React to a message with a sticker instead of an emoji. The sticker is sent as a `stickerMessage` carrying a `STICKER_ANNOTATION` association to the parent message, with the `sticker_annotation` stanza meta node WhatsApp needs to render it as a reaction:
+
+```js
+await socket.sendStickerReaction(jid, message.key, webpBuffer)
+// or via sendMessage:
+await socket.sendMessage(jid, {
+  stickerReact: { key: message.key, sticker: webpBuffer, isAnimated: true }
+})
+```
+
 ## Sound Stickers
 
 `audioSticker` sends a WebP sticker with an embedded Opus/Ogg audio clip. WhatsApp plays the nested audio when the recipient taps the sticker's audio icon.
@@ -129,6 +141,29 @@ await socket.sendMessage(jid, {
 ```
 
 Incoming sound stickers normalize to `message.stickerMessage` with `message.stickerMessage.audioMessage`. Use `downloadMediaMessage({ key, message: { audioMessage: stickerMessage.audioMessage } })` to fetch the clip.
+
+## Sticker Packs
+
+`sendStickerPack` (or a `stickerPack` message content) sends a whole pack — up to 60 stickers plus a cover/tray icon — as a `stickerPackMessage` recipients can open and save. `name` and `publisher` are both required. Stickers must be WebP (at most 1 MB each; other image formats are converted only when the optional `sharp` peer is installed, otherwise they are rejected before upload). The cover must be a PNG unless `sharp` or `jimp` is installed. Sticker packs cannot be sent to channels.
+
+```js
+const { message, stickerPackId } = await socket.sendStickerPack(jid, {
+  name: 'Cats',
+  publisher: 'Me',
+  cover: { url: './cover.png' },
+  stickers: [
+    { data: { url: './cat-1.webp' }, emojis: ['cat'] },
+    { data: webpBuffer, accessibilityLabel: 'a cat' }
+  ]
+})
+
+// equivalent content form
+await socket.sendMessage(jid, {
+  stickerPack: { name: 'Cats', publisher: 'Me', cover: coverPng, stickers: [{ data: webpBuffer }] }
+})
+```
+
+`downloadMediaMessage` on a received pack returns the pack ZIP. When `sharp` is installed, a 2x2 preview thumbnail is rendered and uploaded with the pack, encrypted under the pack's own media key like WhatsApp Web does.
 
 ## Chat Themes / Group Wallpaper
 
@@ -252,6 +287,16 @@ socket.ev.on('messages.upsert', ({ messages }) => {
 })
 ```
 
+A limited-time offer card can be attached with `limitedTimeOffer`. The offer is sent unwrapped in `messageParamsJson`, and a `cta_copy` row duplicating the offer's code is dropped so the message is not double-specified (a raw `messageParamsJson` already carrying `limited_time_offer` is preserved as-is, with the same duplicate removal). Note that live checks from a consumer (non-business) sender saw no offer card render on the receiving phone, so card display may be commerce-gated on the sender — the payload is shaped correctly, but do not rely on the card appearing for consumer accounts.
+
+```js
+await socket.sendInteractiveRows(jid, {
+  text: 'Sale ends soon',
+  limitedTimeOffer: { text: '10% off', url: 'https://example.com/sale', copyCode: 'EAGLE10' },
+  interactiveRows: [{ type: 'quick_reply', id: 'shop', displayText: 'Shop' }]
+})
+```
+
 Product headers work here too, exactly like quick-reply buttons:
 
 ```js
@@ -307,6 +352,12 @@ await socket.sendReaction(jid, message.key, '👍')
 // Remove a reaction (send an empty string)
 await socket.removeReaction(jid, message.key)
 
+// Sticker reactions (one or more stickers / photos attached to a message)
+await socket.sendStickerReaction(message.key, stickerBuffer)
+await socket.sendStickerReaction(message.key, [stickerA, stickerB], { count: 16, delayMs: 300 })
+// The jid-first signature also works, and already-uploaded stickerMessage objects are accepted
+await socket.sendStickerReaction(jid, message.key, { stickerMessage }, { count: 1 })
+
 // Edit a previously sent text message
 await socket.editMessage(jid, message.key, { text: 'Corrected text' })
 
@@ -330,7 +381,7 @@ await socket.sendMessage(jid, {
 })
 ```
 
-Timed polls pass `endTime` (seconds), and `allowAddOption` / `hideParticipantName` are supported. Cast a vote with the poll's `messageContextInfo.messageSecret` and the deviceless creator/voter JIDs in the chat's addressing mode (LIDs first in LID chats):
+Timed polls pass `endTime` (unix seconds; converted to the protobuf's milliseconds internally), and `allowAddOption` / `hideParticipantName` are supported. Cast a vote with the poll's `messageContextInfo.messageSecret` and the deviceless creator/voter JIDs in the chat's addressing mode (LIDs first in LID chats):
 
 ```js
 const pollMessage = await socket.sendMessage(jid, {
@@ -347,6 +398,8 @@ await socket.sendPollVote(jid, {
 ```
 
 `encryptPollVote` / `decryptPollVote` are exported for custom flows. Incoming votes are decrypted with the LID/PN fallback matrix, so votes in LID-addressed groups aggregate correctly.
+
+`sendStickerReaction` returns the IDs of the sent reaction messages and caps `count` at `MAX_STICKER_REACTIONS` (30). Static and animated WebP buffers are uploaded as-is (animated WebP stays animated); photos need the optional `sharp` package and GIFs/short videos need `ffmpeg` on the host to be converted into stickers first, or pass `convert: false` to disable conversion. You can also use `socket.sendMessage(jid, { react: { key: message.key, sticker: stickerBuffer } })` for a single sticker reaction. `buildStickerReaction`, `prepareStickerReactionSticker`, `isWebp`, `isAnimatedWebp`, and `makeStickerWebp` are exported for custom flows.
 
 ### 6. Status & Newsletter
 
@@ -374,6 +427,35 @@ Inbound channel view counts are emitted as `newsletter.view`:
 socket.ev.on('newsletter.view', update => {
   console.log(update.server_id, update.count)
 })
+```
+
+Subscribe to live view/reaction counter updates for a channel with `subscribeNewsletterUpdates` (alias `subscribeChannelUpdates`). Updates are pushed as `newsletter.live-update` events until the returned duration lapses — subscribe again to keep them coming:
+
+```js
+const subscription = await socket.subscribeNewsletterUpdates(channelJid)
+console.log(subscription?.duration)
+
+socket.ev.on('newsletter.live-update', ({ id, messages }) => {
+  for (const post of messages) {
+    console.log(id, post.serverId, post.views, post.reactions)
+  }
+})
+```
+
+Each record carries `serverId` (the id `newsletterReactMessage` expects), `views`, reaction tallies, and the decoded `message` when the post plaintext is present. `parseNewsletterMessageRecords(node)` is exported to parse the same record shape out of a `newsletterFetchMessages` result.
+
+Update your profile About with `updateProfileStatus`. It dual-writes the MEX text-status store newer clients read and the legacy status IQ phones display, so the About sticks on both; pass `''` to clear it:
+
+```js
+await socket.updateProfileStatus('Listening to music')
+await socket.updateProfileStatus('')
+```
+
+Post to a group's status with `sendGroupStatus`, or pass `{ groupStatus: true }` to `sendMessage`. Posts are wrapped in `groupStatusMessageV2` and carry the `is_group_status` stanza meta; reactions and other addons sent with the option stay unwrapped, as WhatsApp sends them:
+
+```js
+await socket.sendGroupStatus('120363000000000000@g.us', { text: 'Hello, group!' })
+await socket.sendMessage(groupJid, { image: { url: 'https://example.com/pic.jpg' }, caption: 'pic' }, { groupStatus: true })
 ```
 
 ### Auto status view
@@ -425,6 +507,18 @@ For an account where Meta AI is available, `sendMetaAIMessage` routes a prompt t
 ```js
 await socket.sendMetaAIMessage(metaAiJid, 'Summarize this text')
 ```
+
+Meta AI can also join a group as a participant, the same way the phone's group-info "Add Meta AI" does. It joins under its bot identity (`META_AI_BOT_JID`, `867051314767696@bot`) — not its phone-number JID. The linked account generally needs to be a group admin, and availability is account/region gated by WhatsApp; a refusal comes back as a non-`'200'` status rather than a throw:
+
+```js
+const { status, added, alreadyMember } = await socket.addMetaAIToGroup(groupJid)
+// status '200' = added, '409' = already a member, anything else = refused
+
+const { removed } = await socket.removeMetaAIFromGroup(groupJid)
+const present = await socket.isMetaAIInGroup(groupJid)
+```
+
+Note the group-info IQ omits the `@bot` participant from its participant list, so Meta AI never shows up in `groupMetadata().participants` even when it is in the group (the server-reported `size` still counts it). `isMetaAIInGroup` accounts for that hidden participant; for certainty, `addMetaAIToGroup()`'s `alreadyMember` (`'409'`) is the server's own answer.
 
 Numeric channel and group IDs can be normalized explicitly:
 
@@ -492,6 +586,18 @@ await socket.sendRichHtml(jid, {
 ```
 
 `sendRichHtmlMessage` is an alias for `sendRichHtml`. Use `htmlToPlainText(html)` if you want to build the fallback yourself, and pass `primitive: 'FOAHtmlPrimitiveDemoDONOTUSE'` only if you explicitly need the legacy internal envelope.
+
+#### Experimental: blue linked text (`linkedText`)
+
+A normal text message can only auto-link a visible URL — `extendedTextMessage` has no inline-link entity. `linkedText` sends text with Markdown links through the same bot-forwarded AI rich-response envelope as the HTML cards, so the label renders as blue clickable text:
+
+```js
+await socket.sendMessage(jid, {
+  linkedText: 'Visit [Example](https://example.com) for more info'
+})
+```
+
+This is experimental and client-gated: Android renders the blue link, WhatsApp Web shows the raw Markdown (`[Example](https://example.com)`). Phone-test on your target clients before relying on it. The payload builder is also exported as `linkedTextToAIRichResponse(text)`; it requires at least one `[label](https://...)` Markdown link and rejects malformed URLs instead of sending a dead link.
 
 ### 8. Linked Devices
 
@@ -670,7 +776,7 @@ Server-side recovery of a view-once item after the media was consumed or expired
 
 ## Protocol-gated features
 
-Reporting-token helpers (`getMessageReportingToken`, `shouldIncludeReportingToken`) are included, but a full `reportSpam` action is not: no verified IQ shape was available in this fork's captures. Channel scheduled posts, channel poll votes, channel view receipts, Close Friends list management, and sticker save/packs app-state patches are also intentionally omitted rather than guessed. If you have a packet capture from a real client for any of these, they can be added without inventing wire formats.
+Reporting-token helpers (`getMessageReportingToken`, `shouldIncludeReportingToken`) are included, but a full `reportSpam` action is not: no verified IQ shape was available in this fork's captures. Channel scheduled posts, channel poll votes, channel view receipts, Close Friends list management, and sticker save app-state patches are also intentionally omitted rather than guessed. If you have a packet capture from a real client for any of these, they can be added without inventing wire formats.
 
 ## Development checks
 

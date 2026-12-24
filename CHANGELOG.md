@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Sticker reactions: `socket.sendStickerReaction(jid, key, sticker)` and the `stickerReact` message content, sent as a `stickerMessage` with a `STICKER_ANNOTATION` (11) message association plus the `sticker_annotation` stanza meta node required for clients to render it.
+- Meta AI group helpers: `addMetaAIToGroup` / `removeMetaAIFromGroup` / `isMetaAIInGroup`, plus the exported `META_AI_BOT_JID` (`867051314767696@bot`) participant identity Meta AI joins groups with. The group-info IQ omits that participant from `groupMetadata().participants` (the server-reported `size` still counts it), so `isMetaAIInGroup` checks for the hidden participant; `addMetaAIToGroup` maps the raw server status to `added` (`'200'`) / `alreadyMember` (`'409'`).
+- Experimental `linkedText` message content (`sendMessage(jid, { linkedText: 'Visit [Example](https://example.com)' })`): Markdown links ride the bot-forwarded AI rich-response envelope so Android renders the label as blue clickable text. WhatsApp Web shows the raw Markdown — client-gated, phone-test before relying on it. Builder exported as `linkedTextToAIRichResponse`.
+
+- Sticker packs: `socket.sendStickerPack(jid, pack)` and the `stickerPack` message content send a `stickerPackMessage` (1–60 stickers plus cover/tray icon). `name` and `publisher` are required; stickers must be WebP at most 1 MB each (other formats convert only when the optional `sharp` peer is installed, otherwise they are rejected before upload), with WA Web's limits enforced (60 stickers, 180 emojis total, no channels, no duplicate stickers). The pack ZIP uploads under the new `sticker-pack` media type, a sharp-rendered 2x2 preview under `thumbnail-sticker-pack` encrypted with the pack's media key, and `downloadMediaMessage` returns the pack ZIP instead of its thumbnail. Ported from wolfsocket's sticker-pack implementation.
+- Limited-time offer unwrap for interactive rows: `limitedTimeOffer: { text, url?, copyCode?, expirationTime? }` (or a raw `messageParamsJson` carrying `limited_time_offer`) is sent unwrapped, preserving explicit params and dropping any `cta_copy` row that duplicates the offer's copy code. Card rendering may still be commerce-gated on the sender, as wolfsocket's live checks found no card rendering from a consumer account.
+
+### Fixed
+- Timed poll `endTime` is now converted from the documented unix seconds to the protobuf's unix milliseconds (previously passed raw, so timed polls rendered as already ended). Millisecond or past values are rejected with a 400.
+- `updateProfileStatus` now dual-writes the profile About: MEX `xwa2_update_text_status` first, then the legacy `xmlns="status"` IQ, so the About sticks on newer clients and phones alike. A gating-type MEX failure falls back to the legacy write alone; `''` clears both stores.
+- Newsletter live updates: `subscribeNewsletterUpdates` / `subscribeChannelUpdates` subscriptions now surface pushed counter updates as `newsletter.live-update` events with parsed post records (`serverId`, `views`, `reactions`, decoded `message`). `parseNewsletterMessageRecord(s)` are exported for parsing fetch results the same way.
+- Group status send: `sendGroupStatus(jid, content, options)` and the `sendMessage` `{ groupStatus: true }` option wrap posts in `groupStatusMessageV2`, set `contextInfo.isGroupStatus`, and add the `<meta is_group_status="true"/>` stanza node. Addons (reactions, deletes, …) stay unwrapped. `wrapGroupStatusMessage`, `hasGroupStatusWrapper`, and `isGroupStatusAddon` are exported.
+
 ## 5.0.1 (2026-12-16)
 
 ### Fixes / improvements

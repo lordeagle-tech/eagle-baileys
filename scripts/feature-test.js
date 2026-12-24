@@ -2,15 +2,15 @@ import assert from 'node:assert/strict';
 import EventEmitter from 'node:events';
 import { createServer } from 'node:http';
 import { proto } from '../WAProto/compiler.js';
-import { assertUserPresenceSubscriptionJid } from '../lib/Socket/chats.js';
+import { assertUserPresenceSubscriptionJid, dualWriteProfileStatus, isTextStatusGatingError } from '../lib/Socket/chats.js';
 import { extractCommunityMetadata } from '../lib/Socket/communities.js';
 import { makeMessagesSocket } from '../lib/Socket/messages-send.js';
 import { WebSocketClient } from '../lib/Socket/Client/websocket.js';
-import { BOT_HTML_RENDERING_CONFIG, createFakeContact, generateBotHtmlResponse, generateVCard, generateWAMessage, generateWAMessageContent, generateWAMessageFromContent, getButtonReplyInfo, getCtaReplyInfo, getListReplyInfo, htmlToPlainText } from '../lib/Utils/messages.js';
+import { BOT_HTML_RENDERING_CONFIG, createFakeContact, generateBotHtmlResponse, generateVCard, generateWAMessage, generateWAMessageContent, generateWAMessageFromContent, getButtonReplyInfo, getCtaReplyInfo, getListReplyInfo, htmlToPlainText, linkedTextToAIRichResponse } from '../lib/Utils/messages.js';
 import { extractRemoteMedia, extractRemoteMediaFiles, htmlToWhatsAppText, stripUnverifiableMedia } from '../lib/Utils/rich-html.js';
 import { downloadRemoteHtmlMedia } from '../lib/Utils/rich-html-media.js';
-import makeWASocket, { createJidResolver, decryptPollVote, DEFAULT_CONNECTION_CONFIG, DEFAULT_PAIRING_CODE, encryptPollVote, filterOptInRecipients, getContentType, getPreferredStatusParticipant, isOwnStatus, isViewableStatus, makeWASocketWithLatestVersion, markStatusRead, markStatusesRead, normalizeGroupJid, normalizeJid, normalizeMessageContent, normalizeNewsletterJid, normalizePairingCode, normalizePhoneNumber, resolvePairingCode, resolveStatusParticipant, sha256, shouldShowPairingPushNotification, STATUS_JID, useMultiFileAuthState } from '../lib/index.js';
-import { mkdtemp, rm } from 'node:fs/promises';
+import makeWASocket, { createJidResolver, decryptPollVote, DEFAULT_CONNECTION_CONFIG, DEFAULT_PAIRING_CODE, encryptPollVote, filterOptInRecipients, getContentType, hasGroupStatusWrapper, isGroupStatusAddon, parseNewsletterMessageRecords, wrapGroupStatusMessage, getPreferredStatusParticipant, isOwnStatus, isViewableStatus, makeWASocketWithLatestVersion, buildStoredZip, markStatusRead, MAX_STICKERS_PER_PACK, META_AI_BOT_JID, prepareStickerPackMessage, markStatusesRead, normalizeGroupJid, normalizeJid, normalizeMessageContent, normalizeNewsletterJid, normalizePairingCode, normalizePhoneNumber, resolvePairingCode, resolveStatusParticipant, sha256, shouldShowPairingPushNotification, STATUS_JID, useMultiFileAuthState } from '../lib/index.js';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { makeReconnectableSocket } from '../lib/Socket/index.js';
@@ -746,9 +746,38 @@ const timedPoll = await generateWAMessageContent({
     hideParticipantName: true
   }
 }, {});
-assert.equal(timedPoll.pollCreationMessage.endTime, 1799999999);
+// API takes unix seconds; the protobuf field is unix milliseconds
+assert.equal(timedPoll.pollCreationMessage.endTime, 1799999999000);
 assert.equal(timedPoll.pollCreationMessage.allowAddOption, true);
 assert.equal(timedPoll.pollCreationMessage.hideParticipantName, true);
+
+await assert.rejects(() => generateWAMessageContent({
+  poll: { name: 'Meeting', values: ['Today', 'Tomorrow'], endTime: 1799999999000 }
+}, {}), /unix seconds, not milliseconds/);
+
+await assert.rejects(() => generateWAMessageContent({
+  poll: { name: 'Meeting', values: ['Today', 'Tomorrow'], endTime: 1000000000 }
+}, {}), /must be in the future/);
+
+// Sticker reactions: stickerMessage + STICKER_ANNOTATION association
+const stickerReaction = await generateWAMessageContent({
+  stickerReact: {
+    key: { remoteJid: '123@g.us', fromMe: false, id: 'PARENT1', participant: '456@s.whatsapp.net' },
+    sticker: Buffer.from('mock-webp-sticker')
+  }
+}, {
+  upload: async () => ({ mediaUrl: 'https://mock/media', directPath: 'mock-path' })
+});
+assert.ok(stickerReaction.stickerMessage, 'sticker reaction must carry a stickerMessage');
+assert.equal(
+  stickerReaction.messageContextInfo.messageAssociation.associationType,
+  proto.MessageAssociation.AssociationType.STICKER_ANNOTATION
+);
+assert.equal(stickerReaction.messageContextInfo.messageAssociation.parentMessageKey.id, 'PARENT1');
+
+await assert.rejects(() => generateWAMessageContent({
+  stickerReact: { sticker: Buffer.from('mock-webp-sticker') }
+}, {}), /stickerReact needs the key/);
 
 // Poll voting: encrypt/decrypt round trip with LID and phone-number addressing
 const pollEncKey = new Uint8Array(32).fill(5);
@@ -1108,6 +1137,24 @@ assert.equal(forwardedMsg.extendedTextMessage.contextInfo.isForwarded, true);
 assert.equal(forwardedMsg.extendedTextMessage.contextInfo.forwardingScore, 999);
 assert.equal(forwardedMsg.extendedTextMessage.contextInfo.forwardedNewsletterMessageInfo.newsletterJid, '120363322464215140@newsletter');
 
+// linkedText (experimental): Markdown links ride the bot-forwarded AI
+// rich-response envelope so Android renders the label as blue clickable
+// text; WhatsApp Web shows the raw Markdown.
+const linkedMsg = await generateWAMessageContent({
+  linkedText: 'Visit [Example](https://example.com) for more info'
+}, {});
+const linkedRich = linkedMsg.botForwardedMessage.message.richResponseMessage;
+assert.equal(linkedRich.messageType, 1);
+assert.equal(linkedRich.submessages.length, 1);
+assert.equal(linkedRich.submessages[0].messageType, 2);
+assert.equal(linkedRich.submessages[0].messageText, 'Visit [Example](https://example.com) for more info');
+assert.equal(linkedRich.contextInfo.isForwarded, true);
+assert.equal(linkedRich.contextInfo.forwardOrigin, 4);
+assert.deepEqual(linkedRich.contextInfo.forwardedAiBotMessageInfo, { botJid: '867051314767696@bot' });
+assert.throws(() => linkedTextToAIRichResponse('Visit Example for more info'), /Markdown link/);
+assert.throws(() => linkedTextToAIRichResponse(''), /non-empty/);
+await assert.rejects(() => generateWAMessageContent({ linkedText: 'no link here' }, {}), /Markdown link/);
+
 // Test contact and fake contact helpers on socket
 assert.ok(typeof mockSock.sendContact === 'function');
 assert.ok(typeof mockSock.sendFakeContact === 'function');
@@ -1124,6 +1171,10 @@ assert.ok(typeof mockSock.onViewOnceMessage === 'function');
 assert.ok(typeof mockSock.sendNewsletterMessage === 'function');
 assert.ok(typeof mockSock.sendChannelMessage === 'function');
 assert.ok(typeof mockSock.sendMetaAIMessage === 'function');
+assert.ok(typeof mockSock.addMetaAIToGroup === 'function');
+assert.ok(typeof mockSock.removeMetaAIFromGroup === 'function');
+assert.ok(typeof mockSock.isMetaAIInGroup === 'function');
+assert.equal(META_AI_BOT_JID, '867051314767696@bot');
 assert.ok(typeof mockSock.sendGroupMessage === 'function');
 assert.ok(typeof mockSock.sendHtml === 'function');
 assert.ok(typeof mockSock.sendBotHtml === 'function');
@@ -1135,6 +1186,10 @@ assert.ok(typeof mockSock.getLinkedDevices === 'function');
 await assert.rejects(() => mockSock.sendNewsletterMessage('254700000000@s.whatsapp.net', { text: 'hi' }), /@newsletter JID/);
 await assert.rejects(() => mockSock.sendChannelMessage('254700000000@s.whatsapp.net', { text: 'hi' }), /@newsletter JID/);
 await assert.rejects(() => mockSock.sendMetaAIMessage('254700000000@s.whatsapp.net', { text: 'hi' }), /Meta AI @bot JID/);
+// Meta AI group helpers reject non-group JIDs before any query is sent
+await assert.rejects(() => mockSock.addMetaAIToGroup('254700000000@s.whatsapp.net'), /group jid/);
+await assert.rejects(() => mockSock.removeMetaAIFromGroup('254700000000@s.whatsapp.net'), /group jid/);
+await assert.rejects(() => mockSock.isMetaAIInGroup('254700000000@s.whatsapp.net'), /group jid/);
 await assert.rejects(() => mockSock.sendGroupMessage('254700000000@s.whatsapp.net', { text: 'hi' }), /@g.us JID/);
 assert.throws(() => mockSock.onViewOnceMessage(), /requires a callback/);
 const detectedViewOnce = [];
@@ -1486,4 +1541,284 @@ try {
   await rm(authDir, { recursive: true, force: true });
 }
 
-console.log('Feature tests passed: buttons, interactive CTA rows, native lists, list/CTA reply parsing, reactions, edits, polls/quizzes, poll votes, subscription guards, group participant/v2 functions, channel/group aliases, normalized JIDs, forwarded reply options, contact/fake-contact, status/newsletter, linked-device helpers, reconnect wrapper overrides, community/group response parsing, JID/content helpers, auth round-trip, and auto status-view helpers.');
+// Sticker packs: publisher is required, stickers must be WebP (converted
+// only when sharp is installed), and the pack uploads as an encrypted ZIP
+// under the sticker-pack media type. These buffers carry only the format
+// magic, so the assertions hold with or without sharp/jimp installed.
+const fakeWebp = fill => Buffer.concat([
+  Buffer.from('RIFF'), Buffer.from([16, 0, 0, 0]), Buffer.from('WEBP'), Buffer.alloc(16, fill)
+]);
+const fakeAnimatedWebp = Buffer.concat([
+  Buffer.from('RIFF'), Buffer.from([22, 0, 0, 0]), Buffer.from('WEBPVP8X'),
+  Buffer.from([10, 0, 0, 0, 0x02, 0, 0, 0]), Buffer.alloc(6, 7)
+]);
+const fakePngCover = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==', 'base64');
+const packUploads = [];
+const packOptions = {
+  jid: '254700000001@s.whatsapp.net',
+  upload: async (filePath, { mediaType }) => {
+    packUploads.push({ mediaType, enc: await readFile(filePath) });
+    return { mediaUrl: 'https://mock/media', directPath: `/v/t62.${mediaType}/0.enc` };
+  }
+};
+const stickerPackContent = await generateWAMessageContent({
+  stickerPack: {
+    name: 'Colors',
+    publisher: 'Eagle',
+    description: 'Solid colors',
+    packId: 'colors-pack',
+    cover: fakePngCover,
+    stickers: [
+      { data: fakeWebp(1), emojis: ['red'], accessibilityLabel: 'red square' },
+      { data: fakeAnimatedWebp }
+    ]
+  }
+}, packOptions);
+const sentPack = stickerPackContent.stickerPackMessage;
+assert.equal(sentPack.stickerPackId, 'colors-pack');
+assert.equal(sentPack.name, 'Colors');
+assert.equal(sentPack.publisher, 'Eagle');
+assert.equal(sentPack.packDescription, 'Solid colors');
+assert.equal(sentPack.trayIconFileName, 'colors-pack.png');
+assert.equal(sentPack.directPath, '/v/t62.sticker-pack/0.enc');
+assert.ok(Number(sentPack.stickerPackSize) > 0);
+assert.equal(sentPack.stickers.length, 2);
+assert.match(sentPack.stickers[0].fileName, /\.webp$/);
+assert.equal(sentPack.stickers[0].isAnimated, false);
+assert.deepEqual(sentPack.stickers[0].emojis, ['red']);
+assert.equal(sentPack.stickers[0].accessibilityLabel, 'red square');
+assert.equal(sentPack.stickers[0].mimetype, 'image/webp');
+assert.equal(sentPack.stickers[1].isAnimated, true);
+assert.equal(packUploads[0].mediaType, 'sticker-pack');
+assert.ok(packUploads[0].enc.length > 0);
+assert.ok(proto.Message.encode(stickerPackContent).finish().length > 0);
+
+const basePack = () => ({ name: 'N', publisher: 'P', cover: fakePngCover, stickers: [{ data: fakeWebp(2) }] });
+await assert.rejects(() => prepareStickerPackMessage({ ...basePack(), publisher: '' }, packOptions), /needs a publisher/);
+await assert.rejects(() => prepareStickerPackMessage({ ...basePack(), publisher: undefined }, packOptions), /needs a publisher/);
+await assert.rejects(() => prepareStickerPackMessage({ ...basePack(), name: ' ' }, packOptions), /needs a name/);
+await assert.rejects(() => prepareStickerPackMessage({ ...basePack(), cover: undefined }, packOptions), /needs a cover/);
+await assert.rejects(() => prepareStickerPackMessage({ ...basePack(), stickers: [] }, packOptions), /at least one sticker/);
+await assert.rejects(
+  () => prepareStickerPackMessage({ ...basePack(), stickers: Array.from({ length: MAX_STICKERS_PER_PACK + 1 }, () => ({ data: fakeWebp(3) })) }, packOptions),
+  /at most 60 stickers/
+);
+await assert.rejects(
+  () => prepareStickerPackMessage({ ...basePack(), stickers: [{ data: fakeWebp(4), emojis: Array.from({ length: 181 }, () => 'x') }] }, packOptions),
+  /at most 180 emojis/
+);
+await assert.rejects(
+  () => prepareStickerPackMessage({ ...basePack(), stickers: [{ data: fakeWebp(5) }, { data: fakeWebp(5) }] }, packOptions),
+  /same image/
+);
+await assert.rejects(() => prepareStickerPackMessage({ ...basePack(), packId: '../x' }, packOptions), /packId/);
+await assert.rejects(
+  () => prepareStickerPackMessage(basePack(), { ...packOptions, jid: '123@newsletter' }),
+  /cannot be sent to channels/
+);
+// a renamed non-WebP sticker never uploads as-is: without sharp it is
+// rejected as not WebP, with sharp the unreadable image is rejected
+await assert.rejects(
+  () => prepareStickerPackMessage({ ...basePack(), stickers: [{ data: Buffer.from('not an image at all') }] }, packOptions),
+  /not a WebP image|could not be read as an image/
+);
+const oversizeWebp = Buffer.concat([fakeWebp(6).subarray(0, 12), Buffer.alloc(1024 * 1024)]);
+await assert.rejects(
+  () => prepareStickerPackMessage({ ...basePack(), stickers: [{ data: oversizeWebp }] }, packOptions),
+  /at most 1 MB|over 1048576 bytes/
+);
+assert.throws(
+  () => buildStoredZip([{ name: 'a', data: Buffer.from('1') }, { name: 'a', data: Buffer.from('2') }]),
+  /duplicate ZIP entry/
+);
+assert.equal(buildStoredZip([{ name: 'x', data: Buffer.from('123456789') }]).readUInt32LE(14), 0xcbf43926);
+
+// Limited-time offer: an explicit offer stays unwrapped and a cta_copy
+// duplicating its code is dropped (double-spec unwrap); a plain cta_copy
+// row is left untouched.
+const offerRows = await generateWAMessageContent({
+  text: 'Sale ends soon',
+  limitedTimeOffer: { text: '10% off', url: 'https://example.com/sale', copyCode: 'EAGLE10', expirationTime: 1893456000 },
+  interactiveRows: [
+    { type: 'copy', displayText: 'Copy code', couponCode: 'EAGLE10' },
+    { type: 'copy', displayText: 'Copy other', couponCode: 'OTHER' },
+    { type: 'quick_reply', id: 'shop', displayText: 'Shop' }
+  ]
+}, {});
+const offerFlow = offerRows.interactiveMessage.nativeFlowMessage;
+assert.deepEqual(JSON.parse(offerFlow.messageParamsJson), {
+  limited_time_offer: { text: '10% off', url: 'https://example.com/sale', copy_code: 'EAGLE10', expiration_time: 1893456000 }
+});
+assert.deepEqual(offerFlow.buttons.map(button => button.name), ['cta_copy', 'quick_reply']);
+assert.equal(JSON.parse(offerFlow.buttons[0].buttonParamsJson).coupon_code, 'OTHER');
+assert.ok(proto.Message.encode(offerRows).finish().length > 0);
+
+const rawOfferParams = JSON.stringify({ limited_time_offer: { text: 'Raw offer', copy_code: 'RAW1' }, custom: true });
+const rawOfferRows = await generateWAMessageContent({
+  text: 'Raw offer',
+  messageParamsJson: rawOfferParams,
+  interactiveRows: [
+    { name: 'cta_copy', buttonParamsJson: JSON.stringify({ display_text: 'Copy', copy_code: 'RAW1' }) },
+    { type: 'quick_reply', id: 'ok', displayText: 'Ok' }
+  ]
+}, {});
+assert.equal(rawOfferRows.interactiveMessage.nativeFlowMessage.messageParamsJson, rawOfferParams);
+assert.deepEqual(
+  rawOfferRows.interactiveMessage.nativeFlowMessage.buttons.map(button => button.name),
+  ['quick_reply']
+);
+
+const plainCopyRows = await generateWAMessageContent({
+  text: 'Copy this',
+  interactiveRows: [{ type: 'copy', displayText: 'Copy code', couponCode: 'PLAIN1' }]
+}, {});
+assert.equal(plainCopyRows.interactiveMessage.nativeFlowMessage.messageParamsJson, undefined);
+assert.equal(plainCopyRows.interactiveMessage.nativeFlowMessage.buttons[0].name, 'cta_copy');
+
+const emptyParamsRows = await generateWAMessageContent({
+  text: 'No params',
+  messageParamsJson: '{}',
+  interactiveRows: [{ type: 'quick_reply', id: 'ok', displayText: 'Ok' }]
+}, {});
+assert.equal(emptyParamsRows.interactiveMessage.nativeFlowMessage.messageParamsJson, undefined);
+
+await assert.rejects(() => generateWAMessageContent({
+  text: 'Bad offer',
+  limitedTimeOffer: { copyCode: 'X' },
+  interactiveRows: [{ type: 'quick_reply', id: 'ok', displayText: 'Ok' }]
+}, {}), /limitedTimeOffer\.text/);
+
+
+
+// Profile About dual-write: MEX xwa2_update_text_status first, then legacy IQ
+const mexResultNode = payload => ({
+  tag: 'iq',
+  attrs: {},
+  content: [{ tag: 'result', attrs: {}, content: Buffer.from(JSON.stringify(payload)) }]
+});
+const profileQueries = [];
+await dualWriteProfileStatus('Listening to music', {
+  generateMessageTag: () => 'mex-tag',
+  logger: { warn() {} },
+  query: async node => {
+    profileQueries.push(node);
+    return profileQueries.length === 1
+      ? mexResultNode({ data: { xwa2_update_text_status: { result: 'SUCCESS' } } })
+      : { tag: 'iq', attrs: {}, content: [] };
+  }
+});
+assert.equal(profileQueries.length, 2);
+assert.equal(profileQueries[0].attrs.xmlns, 'w:mex');
+assert.equal(profileQueries[0].content[0].attrs.query_id, '9152604461510864');
+assert.deepEqual(JSON.parse(profileQueries[0].content[0].content.toString()), {
+  variables: { input: { text: 'Listening to music', ephemeral_duration_sec: -1 } }
+});
+assert.equal(profileQueries[1].attrs.xmlns, 'status');
+assert.equal(profileQueries[1].content[0].content.toString(), 'Listening to music');
+
+// Clearing the About sends text: null with a zero duration, then legacy ''
+const clearQueries = [];
+await dualWriteProfileStatus('', {
+  generateMessageTag: () => 'mex-tag',
+  logger: { warn() {} },
+  query: async node => {
+    clearQueries.push(node);
+    return clearQueries.length === 1
+      ? mexResultNode({ data: { xwa2_update_text_status: { result: 'SUCCESS' } } })
+      : { tag: 'iq', attrs: {}, content: [] };
+  }
+});
+assert.deepEqual(JSON.parse(clearQueries[0].content[0].content.toString()), {
+  variables: { input: { text: null, ephemeral_duration_sec: 0 } }
+});
+assert.equal(clearQueries[1].content[0].content.toString(), '');
+
+// A gating MEX failure falls through to the legacy write alone
+const gatedQueries = [];
+await dualWriteProfileStatus('Hello', {
+  generateMessageTag: () => 'mex-tag',
+  logger: { warn() {} },
+  query: async node => {
+    gatedQueries.push(node);
+    return gatedQueries.length === 1
+      ? mexResultNode({ errors: [{ message: 'not eligible', extensions: { error_code: 403 } }] })
+      : { tag: 'iq', attrs: {}, content: [] };
+  }
+});
+assert.equal(gatedQueries.length, 2);
+assert.equal(gatedQueries[1].attrs.xmlns, 'status');
+
+// A real MEX failure throws without writing legacy
+const failedQueries = [];
+await assert.rejects(() => dualWriteProfileStatus('Hello', {
+  generateMessageTag: () => 'mex-tag',
+  logger: { warn() {} },
+  query: async node => {
+    failedQueries.push(node);
+    return mexResultNode({ errors: [{ message: 'bad text', extensions: { error_code: 400 } }] });
+  }
+}), /bad text/);
+assert.equal(failedQueries.length, 1);
+assert.equal(isTextStatusGatingError({ output: { statusCode: 403 }, message: 'x' }), true);
+assert.equal(isTextStatusGatingError({ output: { statusCode: 400 }, message: 'bad text' }), false);
+
+// Newsletter live-update records parse like fetch records
+const liveUpdateRecords = parseNewsletterMessageRecords({
+  tag: 'live_updates',
+  attrs: {},
+  content: [
+    {
+      tag: 'message',
+      attrs: { server_id: '104', id: '3EB0ABC', type: 'text', t: '1797948757' },
+      content: [
+        { tag: 'views_count', attrs: { count: '12' } },
+        { tag: 'reactions', attrs: {}, content: [{ tag: 'reaction', attrs: { code: '🔥', count: '3' } }] },
+        { tag: 'plaintext', attrs: {}, content: proto.Message.encode({ conversation: 'channel post' }).finish() }
+      ]
+    },
+    {
+      tag: 'message',
+      attrs: { server_id: '105' },
+      content: [{ tag: 'plaintext', attrs: {}, content: 42 }]
+    }
+  ]
+});
+assert.equal(liveUpdateRecords.length, 2);
+assert.equal(liveUpdateRecords[0].serverId, '104');
+assert.equal(liveUpdateRecords[0].id, '3EB0ABC');
+assert.equal(liveUpdateRecords[0].views, 12);
+assert.deepEqual(liveUpdateRecords[0].reactions, [{ code: '🔥', count: 3 }]);
+assert.equal(liveUpdateRecords[0].message.conversation, 'channel post');
+assert.equal(liveUpdateRecords[1].serverId, '105');
+assert.equal(liveUpdateRecords[1].message, undefined);
+assert.deepEqual(liveUpdateRecords[1].reactions, []);
+
+// Group status wrapping
+const groupStatusWrapped = wrapGroupStatusMessage({ conversation: 'hello group' });
+assert.equal(groupStatusWrapped.groupStatusMessageV2.message.extendedTextMessage.text, 'hello group');
+assert.equal(groupStatusWrapped.groupStatusMessageV2.message.extendedTextMessage.contextInfo.isGroupStatus, true);
+assert.equal(hasGroupStatusWrapper(groupStatusWrapped), true);
+assert.equal(wrapGroupStatusMessage(groupStatusWrapped), groupStatusWrapped);
+const groupStatusReaction = { reactionMessage: { text: '💚' } };
+assert.equal(isGroupStatusAddon(groupStatusReaction), true);
+assert.equal(wrapGroupStatusMessage(groupStatusReaction), groupStatusReaction);
+const groupStatusImage = { imageMessage: { caption: 'pic', contextInfo: { mentionedJid: ['254700000001@s.whatsapp.net'] } }, messageContextInfo: { messageSecret: Buffer.from('secret') } };
+const groupStatusImageWrapped = wrapGroupStatusMessage(groupStatusImage);
+assert.equal(groupStatusImageWrapped.groupStatusMessageV2.message.imageMessage.contextInfo.isGroupStatus, true);
+assert.deepEqual(groupStatusImageWrapped.groupStatusMessageV2.message.imageMessage.contextInfo.mentionedJid, ['254700000001@s.whatsapp.net']);
+assert.ok(groupStatusImageWrapped.messageContextInfo);
+assert.equal(groupStatusImage.imageMessage.contextInfo.isGroupStatus, undefined);
+
+// generateWAMessageFromContent with the groupStatus option
+const groupStatusMsg = generateWAMessageFromContent('120363000000000000@g.us', { conversation: 'status post' }, { userJid: '254700000001@s.whatsapp.net', groupStatus: true });
+assert.equal(groupStatusMsg.isGroupStatus, true);
+assert.equal(groupStatusMsg.message.groupStatusMessageV2.message.extendedTextMessage.text, 'status post');
+assert.equal(groupStatusMsg.message.groupStatusMessageV2.message.extendedTextMessage.contextInfo.isGroupStatus, true);
+assert.ok(proto.Message.encode(groupStatusMsg.message).finish().length > 0);
+assert.throws(() => generateWAMessageFromContent('254700000001@s.whatsapp.net', { conversation: 'no' }, { userJid: '254700000001@s.whatsapp.net', groupStatus: true }), /Group statuses can only be sent to a group/);
+const groupStatusAddonMsg = generateWAMessageFromContent('120363000000000000@g.us', { reactionMessage: { text: '💚', key: { id: 'X1', remoteJid: '120363000000000000@g.us' } } }, { userJid: '254700000001@s.whatsapp.net', groupStatus: true });
+assert.equal(groupStatusAddonMsg.isGroupStatus, undefined);
+assert.equal(groupStatusAddonMsg.message.groupStatusMessageV2, undefined);
+assert.equal(groupStatusAddonMsg.message.reactionMessage.text, '💚');
+
+console.log('Feature tests passed: buttons, interactive CTA rows, native lists, list/CTA reply parsing, reactions, edits, polls/quizzes, poll votes, subscription guards, group participant/v2 functions, channel/group aliases, normalized JIDs, forwarded reply options, contact/fake-contact, status/newsletter, linked-device helpers, reconnect wrapper overrides, community/group response parsing, JID/content helpers, auth round-trip, auto status-view helpers, profile About MEX dual-write, newsletter live-update parsing, and group status send wrapping.');
