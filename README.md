@@ -429,6 +429,35 @@ socket.ev.on('newsletter.view', update => {
 })
 ```
 
+Subscribe to live view/reaction counter updates for a channel with `subscribeNewsletterUpdates` (alias `subscribeChannelUpdates`). Updates are pushed as `newsletter.live-update` events until the returned duration lapses — subscribe again to keep them coming:
+
+```js
+const subscription = await socket.subscribeNewsletterUpdates(channelJid)
+console.log(subscription?.duration)
+
+socket.ev.on('newsletter.live-update', ({ id, messages }) => {
+  for (const post of messages) {
+    console.log(id, post.serverId, post.views, post.reactions)
+  }
+})
+```
+
+Each record carries `serverId` (the id `newsletterReactMessage` expects), `views`, reaction tallies, and the decoded `message` when the post plaintext is present. `parseNewsletterMessageRecords(node)` is exported to parse the same record shape out of a `newsletterFetchMessages` result.
+
+Update your profile About with `updateProfileStatus`. It dual-writes the MEX text-status store newer clients read and the legacy status IQ phones display, so the About sticks on both; pass `''` to clear it:
+
+```js
+await socket.updateProfileStatus('Listening to music')
+await socket.updateProfileStatus('')
+```
+
+Post to a group's status with `sendGroupStatus`, or pass `{ groupStatus: true }` to `sendMessage`. Posts are wrapped in `groupStatusMessageV2` and carry the `is_group_status` stanza meta; reactions and other addons sent with the option stay unwrapped, as WhatsApp sends them:
+
+```js
+await socket.sendGroupStatus('120363000000000000@g.us', { text: 'Hello, group!' })
+await socket.sendMessage(groupJid, { image: { url: 'https://example.com/pic.jpg' }, caption: 'pic' }, { groupStatus: true })
+```
+
 ### Auto status view
 
 Mark incoming status updates as viewed without reimplementing the receipt quirks. The helpers skip your own status and non-viewable entries (protocol/reaction/poll-update), resolve LID authors to their phone-number JID, and send a forced `read` receipt so the sender sees the view even when read receipts are disabled:

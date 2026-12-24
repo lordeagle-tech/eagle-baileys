@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import EventEmitter from 'node:events';
 import { createServer } from 'node:http';
 import { proto } from '../WAProto/compiler.js';
-import { assertUserPresenceSubscriptionJid } from '../lib/Socket/chats.js';
+import { assertUserPresenceSubscriptionJid, dualWriteProfileStatus, isTextStatusGatingError } from '../lib/Socket/chats.js';
 import { extractCommunityMetadata } from '../lib/Socket/communities.js';
 import { makeMessagesSocket } from '../lib/Socket/messages-send.js';
 import { WebSocketClient } from '../lib/Socket/Client/websocket.js';
 import { BOT_HTML_RENDERING_CONFIG, createFakeContact, generateBotHtmlResponse, generateVCard, generateWAMessage, generateWAMessageContent, generateWAMessageFromContent, getButtonReplyInfo, getCtaReplyInfo, getListReplyInfo, htmlToPlainText, linkedTextToAIRichResponse } from '../lib/Utils/messages.js';
 import { extractRemoteMedia, extractRemoteMediaFiles, htmlToWhatsAppText, stripUnverifiableMedia } from '../lib/Utils/rich-html.js';
 import { downloadRemoteHtmlMedia } from '../lib/Utils/rich-html-media.js';
-import makeWASocket, { createJidResolver, decryptPollVote, DEFAULT_CONNECTION_CONFIG, DEFAULT_PAIRING_CODE, encryptPollVote, filterOptInRecipients, getContentType, getPreferredStatusParticipant, isOwnStatus, isViewableStatus, makeWASocketWithLatestVersion, buildStoredZip, markStatusRead, MAX_STICKERS_PER_PACK, META_AI_BOT_JID, prepareStickerPackMessage, markStatusesRead, normalizeGroupJid, normalizeJid, normalizeMessageContent, normalizeNewsletterJid, normalizePairingCode, normalizePhoneNumber, resolvePairingCode, resolveStatusParticipant, sha256, shouldShowPairingPushNotification, STATUS_JID, useMultiFileAuthState } from '../lib/index.js';
+import makeWASocket, { createJidResolver, decryptPollVote, DEFAULT_CONNECTION_CONFIG, DEFAULT_PAIRING_CODE, encryptPollVote, filterOptInRecipients, getContentType, hasGroupStatusWrapper, isGroupStatusAddon, parseNewsletterMessageRecords, wrapGroupStatusMessage, getPreferredStatusParticipant, isOwnStatus, isViewableStatus, makeWASocketWithLatestVersion, buildStoredZip, markStatusRead, MAX_STICKERS_PER_PACK, META_AI_BOT_JID, prepareStickerPackMessage, markStatusesRead, normalizeGroupJid, normalizeJid, normalizeMessageContent, normalizeNewsletterJid, normalizePairingCode, normalizePhoneNumber, resolvePairingCode, resolveStatusParticipant, sha256, shouldShowPairingPushNotification, STATUS_JID, useMultiFileAuthState } from '../lib/index.js';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1691,4 +1691,136 @@ await assert.rejects(() => generateWAMessageContent({
 }, {}), /limitedTimeOffer\.text/);
 
 
-console.log('Feature tests passed: buttons, interactive CTA rows, native lists, list/CTA reply parsing, reactions, edits, polls/quizzes, poll votes, subscription guards, group participant/v2 functions, channel/group aliases, Meta AI group helpers, linkedText rich response, normalized JIDs, forwarded reply options, contact/fake-contact, status/newsletter, linked-device helpers, reconnect wrapper overrides, community/group response parsing, JID/content helpers, auth round-trip, auto status-view helpers, sticker packs, and limited-time offer unwrap.');
+
+// Profile About dual-write: MEX xwa2_update_text_status first, then legacy IQ
+const mexResultNode = payload => ({
+  tag: 'iq',
+  attrs: {},
+  content: [{ tag: 'result', attrs: {}, content: Buffer.from(JSON.stringify(payload)) }]
+});
+const profileQueries = [];
+await dualWriteProfileStatus('Listening to music', {
+  generateMessageTag: () => 'mex-tag',
+  logger: { warn() {} },
+  query: async node => {
+    profileQueries.push(node);
+    return profileQueries.length === 1
+      ? mexResultNode({ data: { xwa2_update_text_status: { result: 'SUCCESS' } } })
+      : { tag: 'iq', attrs: {}, content: [] };
+  }
+});
+assert.equal(profileQueries.length, 2);
+assert.equal(profileQueries[0].attrs.xmlns, 'w:mex');
+assert.equal(profileQueries[0].content[0].attrs.query_id, '9152604461510864');
+assert.deepEqual(JSON.parse(profileQueries[0].content[0].content.toString()), {
+  variables: { input: { text: 'Listening to music', ephemeral_duration_sec: -1 } }
+});
+assert.equal(profileQueries[1].attrs.xmlns, 'status');
+assert.equal(profileQueries[1].content[0].content.toString(), 'Listening to music');
+
+// Clearing the About sends text: null with a zero duration, then legacy ''
+const clearQueries = [];
+await dualWriteProfileStatus('', {
+  generateMessageTag: () => 'mex-tag',
+  logger: { warn() {} },
+  query: async node => {
+    clearQueries.push(node);
+    return clearQueries.length === 1
+      ? mexResultNode({ data: { xwa2_update_text_status: { result: 'SUCCESS' } } })
+      : { tag: 'iq', attrs: {}, content: [] };
+  }
+});
+assert.deepEqual(JSON.parse(clearQueries[0].content[0].content.toString()), {
+  variables: { input: { text: null, ephemeral_duration_sec: 0 } }
+});
+assert.equal(clearQueries[1].content[0].content.toString(), '');
+
+// A gating MEX failure falls through to the legacy write alone
+const gatedQueries = [];
+await dualWriteProfileStatus('Hello', {
+  generateMessageTag: () => 'mex-tag',
+  logger: { warn() {} },
+  query: async node => {
+    gatedQueries.push(node);
+    return gatedQueries.length === 1
+      ? mexResultNode({ errors: [{ message: 'not eligible', extensions: { error_code: 403 } }] })
+      : { tag: 'iq', attrs: {}, content: [] };
+  }
+});
+assert.equal(gatedQueries.length, 2);
+assert.equal(gatedQueries[1].attrs.xmlns, 'status');
+
+// A real MEX failure throws without writing legacy
+const failedQueries = [];
+await assert.rejects(() => dualWriteProfileStatus('Hello', {
+  generateMessageTag: () => 'mex-tag',
+  logger: { warn() {} },
+  query: async node => {
+    failedQueries.push(node);
+    return mexResultNode({ errors: [{ message: 'bad text', extensions: { error_code: 400 } }] });
+  }
+}), /bad text/);
+assert.equal(failedQueries.length, 1);
+assert.equal(isTextStatusGatingError({ output: { statusCode: 403 }, message: 'x' }), true);
+assert.equal(isTextStatusGatingError({ output: { statusCode: 400 }, message: 'bad text' }), false);
+
+// Newsletter live-update records parse like fetch records
+const liveUpdateRecords = parseNewsletterMessageRecords({
+  tag: 'live_updates',
+  attrs: {},
+  content: [
+    {
+      tag: 'message',
+      attrs: { server_id: '104', id: '3EB0ABC', type: 'text', t: '1797948757' },
+      content: [
+        { tag: 'views_count', attrs: { count: '12' } },
+        { tag: 'reactions', attrs: {}, content: [{ tag: 'reaction', attrs: { code: '🔥', count: '3' } }] },
+        { tag: 'plaintext', attrs: {}, content: proto.Message.encode({ conversation: 'channel post' }).finish() }
+      ]
+    },
+    {
+      tag: 'message',
+      attrs: { server_id: '105' },
+      content: [{ tag: 'plaintext', attrs: {}, content: Buffer.from([0x0a, 0x05, 0x61, 0x62]) }]
+    }
+  ]
+});
+assert.equal(liveUpdateRecords.length, 2);
+assert.equal(liveUpdateRecords[0].serverId, '104');
+assert.equal(liveUpdateRecords[0].id, '3EB0ABC');
+assert.equal(liveUpdateRecords[0].views, 12);
+assert.deepEqual(liveUpdateRecords[0].reactions, [{ code: '🔥', count: 3 }]);
+assert.equal(liveUpdateRecords[0].message.conversation, 'channel post');
+assert.equal(liveUpdateRecords[1].serverId, '105');
+assert.equal(liveUpdateRecords[1].message, undefined);
+assert.deepEqual(liveUpdateRecords[1].reactions, []);
+
+// Group status wrapping
+const groupStatusWrapped = wrapGroupStatusMessage({ conversation: 'hello group' });
+assert.equal(groupStatusWrapped.groupStatusMessageV2.message.extendedTextMessage.text, 'hello group');
+assert.equal(groupStatusWrapped.groupStatusMessageV2.message.extendedTextMessage.contextInfo.isGroupStatus, true);
+assert.equal(hasGroupStatusWrapper(groupStatusWrapped), true);
+assert.equal(wrapGroupStatusMessage(groupStatusWrapped), groupStatusWrapped);
+const groupStatusReaction = { reactionMessage: { text: '💚' } };
+assert.equal(isGroupStatusAddon(groupStatusReaction), true);
+assert.equal(wrapGroupStatusMessage(groupStatusReaction), groupStatusReaction);
+const groupStatusImage = { imageMessage: { caption: 'pic', contextInfo: { mentionedJid: ['254700000001@s.whatsapp.net'] } }, messageContextInfo: { messageSecret: Buffer.from('secret') } };
+const groupStatusImageWrapped = wrapGroupStatusMessage(groupStatusImage);
+assert.equal(groupStatusImageWrapped.groupStatusMessageV2.message.imageMessage.contextInfo.isGroupStatus, true);
+assert.deepEqual(groupStatusImageWrapped.groupStatusMessageV2.message.imageMessage.contextInfo.mentionedJid, ['254700000001@s.whatsapp.net']);
+assert.ok(groupStatusImageWrapped.messageContextInfo);
+assert.equal(groupStatusImage.imageMessage.contextInfo.isGroupStatus, undefined);
+
+// generateWAMessageFromContent with the groupStatus option
+const groupStatusMsg = generateWAMessageFromContent('120363000000000000@g.us', { conversation: 'status post' }, { userJid: '254700000001@s.whatsapp.net', groupStatus: true });
+assert.equal(groupStatusMsg.isGroupStatus, true);
+assert.equal(groupStatusMsg.message.groupStatusMessageV2.message.extendedTextMessage.text, 'status post');
+assert.equal(groupStatusMsg.message.groupStatusMessageV2.message.extendedTextMessage.contextInfo.isGroupStatus, true);
+assert.ok(proto.Message.encode(groupStatusMsg.message).finish().length > 0);
+assert.throws(() => generateWAMessageFromContent('254700000001@s.whatsapp.net', { conversation: 'no' }, { userJid: '254700000001@s.whatsapp.net', groupStatus: true }), /Group statuses can only be sent to a group/);
+const groupStatusAddonMsg = generateWAMessageFromContent('120363000000000000@g.us', { reactionMessage: { text: '💚', key: { id: 'X1', remoteJid: '120363000000000000@g.us' } } }, { userJid: '254700000001@s.whatsapp.net', groupStatus: true });
+assert.equal(groupStatusAddonMsg.isGroupStatus, undefined);
+assert.equal(groupStatusAddonMsg.message.groupStatusMessageV2, undefined);
+assert.equal(groupStatusAddonMsg.message.reactionMessage.text, '💚');
+
+console.log('Feature tests passed: buttons, interactive CTA rows, native lists, list/CTA reply parsing, reactions, edits, polls/quizzes, poll votes, subscription guards, group participant/v2 functions, channel/group aliases, normalized JIDs, forwarded reply options, contact/fake-contact, status/newsletter, linked-device helpers, reconnect wrapper overrides, community/group response parsing, JID/content helpers, auth round-trip, auto status-view helpers, profile About MEX dual-write, newsletter live-update parsing, and group status send wrapping.');
