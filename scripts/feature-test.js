@@ -1552,9 +1552,7 @@ const fakeAnimatedWebp = Buffer.concat([
   Buffer.from('RIFF'), Buffer.from([22, 0, 0, 0]), Buffer.from('WEBPVP8X'),
   Buffer.from([10, 0, 0, 0, 0x02, 0, 0, 0]), Buffer.alloc(6, 7)
 ]);
-const fakePngCover = Buffer.concat([
-  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 9)
-]);
+const fakePngCover = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==', 'base64');
 const packUploads = [];
 const packOptions = {
   jid: '254700000001@s.whatsapp.net',
@@ -1781,7 +1779,7 @@ const liveUpdateRecords = parseNewsletterMessageRecords({
     {
       tag: 'message',
       attrs: { server_id: '105' },
-      content: [{ tag: 'plaintext', attrs: {}, content: Buffer.from([0x0a, 0x05, 0x61, 0x62]) }]
+      content: [{ tag: 'plaintext', attrs: {}, content: 42 }]
     }
   ]
 });
