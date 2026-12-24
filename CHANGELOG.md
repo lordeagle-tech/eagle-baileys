@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.0.3 (2026-12-24)
+
+### Updates
+- Adds sticker reactions and sticker-pack sending, Meta AI group helpers, experimental linked text, limited-time offers, and group status sending.
+- Fixes timed poll end times and profile About updates; adds parsed newsletter live-update events.
+
 ## Unreleased
 
 ### Added
