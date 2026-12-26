@@ -774,6 +774,57 @@ const buffer = await socket.downloadViewOnce(viewOnceMessage)
 
 Server-side recovery of a view-once item after the media was consumed or expired is not implemented: it needs a verified re-request flow, not a guessed stanza. Persist messages/media if you need them later.
 
+## GraphQL, Privacy, Interop & USync protocols
+
+`makeWASocket` now includes the MEX / GraphQL, privacy, interop, and extended USync layers (also available via `makeGraphQLSocket`, `makePrivacySocket`, `makeInteropSocket`, `makePasskeySocket`):
+
+```js
+// MEX GraphQL over w:mex IQs, plus WWW / Facebook / Wamo HTTPS GraphQL
+const settings = await socket.executeWMexQuery(variables, queryId, 'xwa2_fetch_wa_users')
+await socket.executeWamoGraphQL(docId, variables, null)
+socket.setWamoAuth({ accessToken: '...' }, 'wamo.whatsapp.net')
+
+// Privacy: legacy app-state helpers plus MEX-backed variants
+console.log(await socket.getPrivacy())
+await socket.setPrivacy({ readreceipts: 'none', profilepic: 'contacts' })
+await socket.getPrivacySettings(jid)
+await socket.setPrivacySetting('LAST_SEEN', 'CONTACTS')
+
+// Interop (third-party integrators)
+console.log(await socket.fetchIntegrators())
+await socket.optInIntegrators([/* integrator ids */])
+
+// Extended USync protocols
+import { USyncQuery, USyncBusinessProtocol, USyncPictureProtocol, USyncTextStatusProtocol, USyncSidelistProtocol, USyncFeatureProtocol } from '@lordeagle21/baileys'
+const result = await new USyncQuery()
+  .withBusinessProtocol()
+  .withPictureProtocol('image')
+  .withTextStatusProtocol()
+  .withSidelistProtocol()
+  .withFeatureProtocol(['encrypt_v2'])
+  .withUser(jid)
+  .query(sock)
+```
+
+## Raw proto, `sendRichMessage` & passkeys
+
+```js
+// Send an already-built proto.Message (object or encoded bytes) as-is
+await socket.sendRawProto(jid, proto.Message.encode({ conversation: 'hi' }).finish())
+await socket.sendMessage(jid, { rawProto: { conversation: 'hi' } })
+
+// Rich messages: HTML/tabs or GenAI rich response content
+await socket.sendRichMessage(jid, '<b>Hello</b>')
+await socket.sendRichMessage(jid, { text: 'Pick one', buttons: [{ id: 'yes', text: 'Yes' }] })
+
+// Passkeys (challenge → external WebAuthn authenticator → submit)
+const { step, challenge } = await socket.registerPasskey({ flow: 'account' })
+const status = await socket.getPasskeyStatus({ flow: 'payments' })
+const payment = await socket.payWithPasskey({ /* payment payload */ })
+```
+
+`registerPasskey` and `payWithPasskey` never fabricate WebAuthn signatures — they return the server challenge and submit assertions supplied by the caller. `relayMessage` accepts both `protected` and `isProtected` as aliases for secret-message delivery.
+
 ## Protocol-gated features
 
 Reporting-token helpers (`getMessageReportingToken`, `shouldIncludeReportingToken`) are included, but a full `reportSpam` action is not: no verified IQ shape was available in this fork's captures. Channel scheduled posts, channel poll votes, channel view receipts, Close Friends list management, and sticker save app-state patches are also intentionally omitted rather than guessed. If you have a packet capture from a real client for any of these, they can be added without inventing wire formats.
@@ -783,6 +834,7 @@ Reporting-token helpers (`getMessageReportingToken`, `shouldIncludeReportingToke
 ```sh
 npm run lint
 npm test
+npm run smoke
 npm run test:release
 ```
 

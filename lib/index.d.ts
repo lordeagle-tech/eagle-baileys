@@ -63,6 +63,10 @@ export interface WASocket {
   sendBotHtml: (jid: string, html: string | BotHtmlOptions, options?: BotHtmlOptions) => Promise<any>
   sendRichHtml: (jid: string, content: BotHtmlOptions | string, options?: BotHtmlOptions) => Promise<any>
   sendRichHtmlMessage: (jid: string, content: BotHtmlOptions | string, options?: BotHtmlOptions) => Promise<any>
+  /** Send a raw `proto.Message` object or encoded `Uint8Array`/Buffer without re-composing it. */
+  sendRawProto: (jid: string, rawProto: any, options?: SendMessageOptions) => Promise<any>
+  /** Send rich HTML, tabs, or GenAI rich-response content (`text`, `buttons`, `cards`, `carousel`). */
+  sendRichMessage: (jid: string, content: any, options?: any) => Promise<any>
   sendMessage: (jid: string, content: any, options?: SendMessageOptions) => Promise<any>
   sendGroupMessage: (jid: string, content: any, options?: SendMessageOptions) => Promise<any>
   /** Post to a group's status. Equivalent to sendMessage(jid, content, { groupStatus: true }). */
@@ -111,6 +115,24 @@ export interface WASocket {
   updateBlockStatus: (jid: string, action: 'block' | 'unblock') => Promise<void>
   setPrivacy: (privacy: Record<string, any>) => Promise<any>
   getPrivacy: () => Promise<Record<string, any>>
+  /** Execute a MEX GraphQL query via `w:mex` IQ. */
+  executeWMexQuery: (variables: any, queryId: string, dataPath: string) => Promise<any>
+  /** Execute a WWW / Facebook / Wamo GraphQL document over HTTPS. */
+  executeWWWGraphQL: (docId: string, variables?: any, dataPath?: string | null) => Promise<any>
+  executeFacebookGraphQL: (docId: string, variables?: any, dataPath?: string | null) => Promise<any>
+  executeWamoGraphQL: (docId: string, variables?: any, dataPath?: string | null) => Promise<any>
+  setAccessToken: (token: string | null) => void
+  setWamoAuth: (auth: Record<string, any>, host?: string | null) => void
+  acquireAccessToken: () => Promise<string>
+  /** Passkey registration / status / payment MEX methods. */
+  registerPasskey: (options?: any, attestationObject?: any, clientDataJson?: any) => Promise<any>
+  getPasskeyStatus: (options?: any) => Promise<any>
+  payWithPasskey: (options?: any) => Promise<any>
+  verifyPasskeyChallenge: (options: any) => Promise<any>
+  /** Interop layer constants and methods are available on the socket (see lib/Socket/interop.js). */
+  fetchIntegrators: () => Promise<any[]>
+  optInIntegrators: (...args: any[]) => Promise<any>
+  optOutIntegrators: (...args: any[]) => Promise<any>
   [key: string]: any
 }
 
@@ -281,6 +303,8 @@ export interface SendMessageOptions {
   statusJidList?: string[]
   useCachedGroupMetadata?: boolean
   ephemeralExpiration?: number
+  /** Alias for `isSecret` / `protected`: signals secret-message delivery. */
+  isProtected?: boolean
   [key: string]: any
 }
 
@@ -384,6 +408,9 @@ export declare function downloadContentFromMessage(message: any, type: string, o
 export declare function getDevice(id: string): number
 
 export interface StickerReactionOptions {
+  /** force the animated flag; by default it is read from the webp itself */
+  animated?: boolean
+  /** alias for `animated` */
   isAnimated?: boolean
   isAiSticker?: boolean
   isAvatar?: boolean
@@ -396,10 +423,6 @@ export interface StickerReactionOptions {
   count?: number
   /** wait between two reactions in ms (default 0) */
   delayMs?: number
-  /** force the animated flag; by default it is read from the webp itself */
-  animated?: boolean
-  /** alias for `animated` */
-  isAnimated?: boolean
   /** photos, GIFs and short videos given as a Buffer are turned into a sticker first (default true) */
   convert?: boolean | { size?: number; fps?: number; maxSeconds?: number; ffmpegPath?: string }
   ffmpegPath?: string
@@ -471,3 +494,23 @@ export declare const VoipResourceManager: any
 export declare const CallState: Record<string, any>
 export declare const CallDirection: Record<string, any>
 export declare const CallMediaType: Record<string, any>
+
+export declare function makeGraphQLSocket(sock: any): any
+export declare function makePrivacySocket(sock: any): any
+export declare function makeInteropSocket(sock: any): any
+export declare const bindExecuteWMexQuery: (sock: any) => (variables: any, queryId: string, dataPath: string) => Promise<any>
+export declare const executeWWWGraphQL: (docId: string, variables?: any, accessToken?: string, dataPath?: string | null) => Promise<any>
+export declare const executeFacebookGraphQL: (docId: string, variables?: any, accessToken?: string, dataPath?: string | null, lang?: string) => Promise<any>
+export declare const executeWamoGraphQL: (docId: string, variables?: any, auth?: Record<string, any>, dataPath?: string | null, host?: string) => Promise<any>
+export declare const executeWMexQuery: (variables: any, queryId: string, dataPath: string, query: any, generateMessageTag: any) => Promise<any>
+export declare function createPasskeyMethods(sock: any): any
+export declare function makePasskeySocket(sock: any): any
+export declare const PASSKEY_OPERATIONS: Record<string, any>
+export declare const PASSKEY_MEX_IDS: Record<string, string>
+export declare const PASSKEY_DATA_PATHS: Record<string, string>
+export declare const isRawProtoLike: (value: any) => boolean
+export declare function decodeRawProtoMessage(value: any): any
+export declare function generateRichResponseContent(content?: any, options?: any): any
+export declare function buildPeerRecipientAttrs(options: any): Promise<Record<string, string>>
+export declare const USYNC_FEATURES: string[]
+export declare const USYNC_TEXT_STATUS_FLAG: number

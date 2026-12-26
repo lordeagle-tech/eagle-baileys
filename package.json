@@ -1,7 +1,7 @@
 {
   "name": "@lordeagle21/baileys",
   "type": "module",
-  "version": "5.0.3",
+  "version": "5.1.0",
   "description": "Lordeagle Baileys — a Baileys-compatible WebSocket library designed for automations.",
   "keywords": [
     "whatsapp",
@@ -31,7 +31,7 @@
     "prepare": "node WAProto/compiler.js",
     "prepack": "node ./scripts/prepack-check.js",
     "lint": "node ./scripts/syntax-check.js",
-    "smoke": "node ./scripts/smoke-test.js && node ./scripts/feature-test.js && node ./scripts/audio-sticker-test.js && node ./scripts/sticker-reaction-test.js && node ./scripts/latest-backports-test.js",
+    "smoke": "node ./scripts/smoke-test.js && node ./scripts/feature-test.js && node ./scripts/audio-sticker-test.js && node ./scripts/sticker-reaction-test.js && node ./scripts/latest-backports-test.js && node ./scripts/fixes-test.js && node ./scripts/usync-protocols-test.js && node ./scripts/layers-test.js && node ./scripts/message-features-test.js",
     "test": "node ./scripts/feature-test.js",
     "test:release": "npm run lint && npm run smoke && node ./scripts/storage-test.js && npm run prepack && npm pack --dry-run",
     "test:buttons:pair": "node ./scripts/pair-button-test.js",

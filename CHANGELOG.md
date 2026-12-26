@@ -1,5 +1,15 @@
 # Changelog
 
+## 5.1.0 (2026-12-26)
+
+### Added
+- Added GraphQL, MEX, privacy, and interop socket APIs, plus account and payments passkey workflows. Passkey signing remains the responsibility of an external WebAuthn authenticator.
+- Added raw proto and rich-response sending helpers, and extended USync business, picture, text-status, sidelist, and feature protocols.
+- Added peer-recipient addressing support for LID/PN delivery and refreshed the bundled WAProto schema to WhatsApp Web `2.3000.1058448691`.
+
+### Fixed
+- Improved MEX/GraphQL error reporting and added coverage for recipient addressing, protocol parsing, and message feature handling.
+
 ## 5.0.3 (2026-12-24)
 
 ### Updates
