@@ -306,6 +306,60 @@ call.on('ended', reason => console.log('call ended:', reason))
 voip.disconnect()
 ```
 
+## Buttons, lists, and iOS visibility
+
+Interactive messages (buttons, lists, native-flow rows) are wrapped in
+`viewOnceMessage`. The payload only renders on iOS when a `messageSecret` is
+present at the **root** of `proto.Message` — next to `viewOnceMessage`, not
+inside it. Baileys keeps it there for you, so:
+
+```js
+await sock.sendMessage(jid, {
+  text: 'Approve the request?',
+  buttons: [
+    { id: 'yes', displayText: 'Approve' },
+    { id: 'no', displayText: 'Reject' }
+  ]
+})
+```
+
+If you build the message yourself and pass your own `biz` node, a root-level
+`messageContextInfo.messageSecret` is still filled in automatically when you
+leave it out.
+
+### More than three buttons
+
+Quick replies render as native buttons up to three items. Beyond that, the
+message automatically becomes a `nativeFlowMessage` with each entry kept as a
+`quick_reply` row — same API, no type switch:
+
+```js
+await sock.sendMessage(jid, {
+  text: 'Pick a command',
+  buttons: [
+    { id: 'status', displayText: 'Status' },
+    { id: 'help', displayText: 'Help' },
+    { id: 'admin', displayText: 'Admin' },
+    { id: 'about', displayText: 'About' }
+  ]
+})
+```
+
+Set `forceNativeFlow: true` on the content to use the native-flow shape even
+for three or fewer buttons — iOS renders that more reliably than the legacy
+template buttons:
+
+```js
+await sock.sendMessage(jid, {
+  text: 'Confirm',
+  forceNativeFlow: true,
+  buttons: [{ id: 'ok', displayText: 'OK' }]
+})
+```
+
+iOS drops a native-flow message with more than ten buttons. Baileys keeps all
+of them and logs a warning so you can spot the case.
+
 ## Sticker Reactions
 
 React to a message with a sticker instead of an emoji. The sticker is sent as a `stickerMessage` carrying a `STICKER_ANNOTATION` association to the parent message, with the `sticker_annotation` stanza meta node WhatsApp needs to render it as a reaction:
