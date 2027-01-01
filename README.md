@@ -86,9 +86,202 @@ const off = socket.onConnected(() => console.log('bot is online'))
 
 These helpers stay bound to the stable socket facade, so `onConnected` keeps firing after an automatic reconnect and calls to `waitForConnection` / `isConnected` reflect the replacement socket rather than a closed one. `getConnectionHealth()` also reports the live wrapper state, an `isReconnecting` flag, and keepalive health (`lastReceivedAt`, `lastKeepAliveSent`, `lastKeepAliveResponse`, `keepAliveFailures`). Stale sockets are closed when no frames arrive for `keepAliveIntervalMs + 5000`, matching upstream Baileys; individual ping failures are reported rather than silently swallowed, and `ping()` throws on a timed-out reply. Properties you assign to the socket (for example a custom `downloadMediaMessage`) are preserved on that facade and take precedence over the inner socket.
 
+## Fake voice notes (PTT)
+
+Send audio that WhatsApp renders as a voice note bubble — mic icon, play
+button, waveform — rather than a generic audio file. The waveform is
+synthesised and shaped like speech by default.
+
+```js
+await sock.sendFakeVoiceNote(jid, oggOpusBuffer, {
+  waveformProfile: 'speech',
+  seconds: 3
+})
+```
+
+Waveform profiles: `speech`, `music`, `shout`, `whisper`, `flat`, `random`.
+Pass `waveformSeed` for a reproducible shape.
+
+You can also use plain `sendMessage`:
+
+```js
+// Convenience key
+await sock.sendMessage(jid, { fakeAudio: oggBuffer, waveformProfile: 'music' })
+
+// Nested form with its own options
+await sock.sendMessage(jid, {
+  fakeAudio: { audio: oggBuffer, seconds: 5, backgroundColor: '#111111' }
+})
+
+// Or fake-flag the audio directly
+await sock.sendMessage(jid, { audio: oggBuffer, fake: true })
+```
+
+Build without sending:
+
+```js
+import { buildFakePttMessage, generateFakeWaveform } from '@lordeagle21/baileys'
+
+const { audioMessage, waveform, seconds } = buildFakePttMessage(oggBuffer, {
+  waveformProfile: 'speech'
+})
+```
+
+Quote a message with a "recording audio" bubble:
+
+```js
+await sock.sendRecordingBubble(jid, m.key)
+```
+
+Notes: the payload must be Ogg/Opus for the device to play it. Non-Ogg audio is
+passed through so you can convert it yourself first. Duration is read from the
+Ogg granule position when you don't supply `seconds`.
+
+## Audio stickers
+
+A sticker that carries its own audio track. Prepare one for sending:
+
+```js
+await sock.sendMessage(jid, {
+  audioSticker: {
+    sticker: webpBuffer,          // Buffer / path
+    audio: oggBuffer,             // Buffer / path
+    isAnimated: false,
+    emojis: ['🔥']
+  }
+})
+```
+
+Already-uploaded pieces (a `stickerMessage` or `audioMessage` with `mediaKey`
+and a `directPath`) are reused as-is instead of being re-uploaded. That was the
+failure path when a bot passed an existing sticker through to add audio.
+
+Receiving:
+
+```js
+import { isAudioStickerMessage, extractAudioSticker } from '@lordeagle21/baileys'
+
+if (isAudioStickerMessage(m)) {
+  const { sticker, audio, isAnimated } = extractAudioSticker(m)
+  // sticker.audioMessage also holds the embedded track
+}
+```
+
+`prepareAudioStickerMessage` now rejects partial audio stubs up front with a
+`Boom(400)` instead of crashing inside the uploader.
+
+## vCard / contact-card replies
+
+Send a document-with-caption reply that quotes a fake vCard contact (the
+"Meta AI verified card" look). The image on the card resolves to the person who
+issued the command, not a static sender image:
+
+```js
+await sock.sendVcardReply(
+  jid,
+  'Here is your result',
+  { senderJid: m.sender, cardName: 'ZYNEX-MD' }
+)
+```
+
+The avatar is fetched through `profilePictureUrl(jid, 'preview')` and falls
+back to `'image'` when the preview is unavailable. If the account has no
+picture, or the fetch fails, the card is sent without a thumbnail rather than
+throwing.
+
+Override it when needed:
+
+```js
+// Use a specific JID's avatar
+await sock.sendVcardReply(jid, 'text', { senderJid, avatarJid: otherJid })
+
+// Supply a pre-made JPEG (skips the fetch)
+await sock.sendVcardReply(jid, 'text', { senderJid, thumbnail: jpegBuffer })
+
+// Skip avatar resolution entirely
+await sock.sendVcardReply(jid, 'text', { senderJid, resolveAvatar: false })
+```
+
+Low-level helpers are exported too:
+
+```js
+import { fetchProfilePictureBuffer, sendVcardReply } from '@lordeagle21/baileys'
+
+const jpeg = await fetchProfilePictureBuffer(sock, m.sender)
+```
+
+An HTML variant is available as `sock.sendContactCard(jid, text, { senderJid })`.
+
+## View-once messages
+
+Unopened view-once media is downloadable while WhatsApp still permits it. The
+listener gets the full message plus a `download()` helper already wired to the
+socket (including re-upload retries for expired media URLs):
+
+```js
+const off = sock.onViewOnceMessage(async ({ message, mediaType, download, chatJid, messageId }) => {
+  const buffer = await download('buffer')   // 'buffer' | 'stream'
+  console.log(chatJid, messageId, mediaType, buffer.length)
+})
+// off()
+```
+
+You can also download directly:
+
+```js
+const buffer = await sock.downloadViewOnce(message)
+```
+
+**Text view-once.** WhatsApp also ships plain text as view-once now. Those
+arrive as a `conversation` or `extendedTextMessage` inside a view-once wrapper,
+and have no media to download. The listener flags them and gives you the text:
+
+```js
+sock.onViewOnceMessage(({ isText, text, mediaType }) => {
+  if (isText) console.log('revealed text:', text)
+})
+```
+
+Calling `download()` on a text view-once throws a clear `Boom` rather than
+attempting a media fetch.
+
+Supported wrappers include `viewOnceMessage`, `viewOnceMessageV2`,
+`viewOnceMessageV2Extension`, and nested `ephemeralMessage` /
+`documentWithCaptionMessage` envelopes. If the media has only a `directPath`
+and no `url` (common with cloud-hosted media), the path is derived
+automatically. Downloading does not mark the message as opened; once WhatsApp
+has consumed it, the media is no longer retrievable.
+
+### Media path handling
+
+Downloads build the CDN URL from `directPath` and normalise the shapes seen in
+the wild:
+
+- `/mms/image/...` — they as-is
+- `mms/image/...` (missing leading slash) — slash added
+- `mmg.whatsapp.net/mms/...` (host baked into the path) — host stripped
+- full `https://...` URLs — used directly
+
+This prevents the broken `https://mmg.whatsapp.netmms/...` URL that caused
+failure to the view-once and other media downloads.
+
+## Group themes
+
+Admins can apply or clear a shared WhatsApp group theme. The bot account must be a group admin:
+
+```js
+await sock.setGroupTheme(groupJid, 'sunset', {
+  colorSchemeId: 'sunset@Tonal'
+})
+
+await sock.clearGroupTheme(groupJid)
+```
+
+Theme IDs and color-scheme IDs are supplied by WhatsApp clients and may vary by version. This sends a shared `CHAT_THEME_SETTING` message; it does not change only the bot's local appearance.
+
 ## Experimental Calls
 
-`VoipClient` provides outbound WhatsApp voice and video calls using the connected socket. It is experimental, outbound-only, depends on private WhatsApp Web internals, and requires FFmpeg on `PATH` for media streaming.
+`VoipClient` provides experimental outbound and incoming WhatsApp voice/video call handling using the connected socket. The simpler socket facade also exposes `startCall`, `initVoip`, `acceptCall`, `rejectCall`, `endCall`, and `endAllCalls`. This uses private WhatsApp Web internals and requires FFmpeg on `PATH` for media streaming.
 
 ```js
 import { VoipClient } from '@lordeagle21/baileys'
@@ -119,6 +312,8 @@ React to a message with a sticker instead of an emoji. The sticker is sent as a 
 
 ```js
 await socket.sendStickerReaction(jid, message.key, webpBuffer)
+// `webpBuffer` must be a valid WebP; install `sharp` for image conversion or
+// provide `ffmpeg` on PATH for GIF/video conversion.
 // or via sendMessage:
 await socket.sendMessage(jid, {
   stickerReact: { key: message.key, sticker: webpBuffer, isAnimated: true }
@@ -722,6 +917,52 @@ const socket = makeWASocket({
 await socket.sendMessage('support', { text: 'Hello support!' })
 await socket.sendMessage('+254 700 000 002', { text: 'Hello!' })
 ```
+
+## HTML → WhatsApp text
+
+WhatsApp has no HTML renderer, so `sendHtml` alone leaves remote clients with
+raw tags. Use `htmlToWhatsAppText` to convert a fragment into real WhatsApp
+formatting (`*bold*`, `_italic_`, `~strike~`, `` `code` ``, fenced blocks,
+`> ` quotes, numbered/bulleted lists):
+
+```js
+import { htmlToWhatsAppText } from '@lordeagle21/baileys'
+
+const text = htmlToWhatsAppText(
+  '<h2>Status</h2><ul><li>OK</li><li>Latency: <b>12 ms</b></li></ul>'
+)
+await sock.sendMessage(jid, { text })
+// *Status*
+// • OK
+// • Latency: *12 ms*
+```
+
+What it handles:
+
+| Input | Output |
+|---|---|
+| `<b><b>x</b></b>` | `*x*` (nested identical markers are collapsed) |
+| `<ol start="5"><li>five</li>` | `5. five` |
+| `<ol><li>a<ul><li>b</li></ul></li><li>c</li></ol>` | `1. a` / `• b` / `2. c` |
+| `<a href="url"><img src="img"></a>` | `img (url)` |
+| `<details><summary>Q</summary>A</details>` | `Q` / `A` |
+| `<dl><dt>T</dt><dd>D</dd></dl>` | `T` / `• D` |
+| `total * of 5` | stray marker escaped so it can't swallow the message |
+| `<pre><code>…</code></pre>` | fenced ```` ``` ```` block |
+| `snake_case` | left alone (no accidental italics) |
+
+Options:
+
+```js
+htmlToWhatsAppText(html, { maxLength: 2000 })   // truncate with ellipsis
+htmlToWhatsAppText(html, { keepMedia: 'drop' }) // remove media URLs entirely
+```
+
+`stripUnverifiableMedia(html)` removes remote `<img>`/`<video>` references
+that would otherwise show "Can't verify the security of this media", keeping
+only inline `data:` URIs. `extractRemoteMedia(html)` returns the removed URLs
+so you can send them as native media instead; `htmlTrustedHosts(html, extra)`
+builds the `trusted_sources` list and now accepts bare hostnames in `extra`.
 
 ## Contacts, blocklist, pins, and view-once media
 

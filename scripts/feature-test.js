@@ -760,10 +760,14 @@ await assert.rejects(() => generateWAMessageContent({
 }, {}), /must be in the future/);
 
 // Sticker reactions: stickerMessage + STICKER_ANNOTATION association
+const testSticker = Buffer.concat([
+  Buffer.from('RIFF', 'latin1'), Buffer.from([18, 0, 0, 0]), Buffer.from('WEBPVP8X', 'latin1'), Buffer.alloc(10)
+]);
+// The minimal fixture is enough for the media preparation mock and has a valid RIFF/WEBP signature.
 const stickerReaction = await generateWAMessageContent({
   stickerReact: {
     key: { remoteJid: '123@g.us', fromMe: false, id: 'PARENT1', participant: '456@s.whatsapp.net' },
-    sticker: Buffer.from('mock-webp-sticker')
+    sticker: testSticker
   }
 }, {
   upload: async () => ({ mediaUrl: 'https://mock/media', directPath: 'mock-path' })
@@ -776,7 +780,7 @@ assert.equal(
 assert.equal(stickerReaction.messageContextInfo.messageAssociation.parentMessageKey.id, 'PARENT1');
 
 await assert.rejects(() => generateWAMessageContent({
-  stickerReact: { sticker: Buffer.from('mock-webp-sticker') }
+  stickerReact: { sticker: testSticker }
 }, {}), /stickerReact needs the key/);
 
 // Poll voting: encrypt/decrypt round trip with LID and phone-number addressing
@@ -1217,7 +1221,9 @@ mockSock.ev.emit('messages.upsert', {
   ]
 });
 mockSock.ev.flush();
-assert.deepEqual(detectedViewOnce, [
+// The listener also receives the full message, a download() helper, and
+// isText/text fields (WhatsApp now ships text as view-once too).
+assert.deepEqual(detectedViewOnce.map(({ message, download, isText, text, ...rest }) => rest), [
   {
     chatJid: '254700000001@s.whatsapp.net',
     participant: undefined,
@@ -1329,7 +1335,7 @@ const quotedFake = await generateWAMessage('254700000001@s.whatsapp.net', {
 const quotedCtx = quotedFake.message.extendedTextMessage.contextInfo;
 assert.equal(quotedCtx.participant, '0@s.whatsapp.net');
 assert.equal(quotedCtx.remoteJid, 'status@broadcast');
-assert.ok(typeof quotedCtx.stanzaId === 'string' && quotedCtx.stanzaId.length > 0);
+assert.equal(quotedCtx.stanzaId, undefined, 'id-less quoted keys must not fabricate a stanzaId');
 assert.equal(quotedCtx.quotedMessage.contactMessage.displayName, 'chiethaa');
 
 // Test sending userContactMessage directly as message content

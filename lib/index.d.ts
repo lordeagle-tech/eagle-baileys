@@ -63,6 +63,27 @@ export interface WASocket {
   sendBotHtml: (jid: string, html: string | BotHtmlOptions, options?: BotHtmlOptions) => Promise<any>
   sendRichHtml: (jid: string, content: BotHtmlOptions | string, options?: BotHtmlOptions) => Promise<any>
   sendRichHtmlMessage: (jid: string, content: BotHtmlOptions | string, options?: BotHtmlOptions) => Promise<any>
+  /**
+   * Send audio that WhatsApp renders as a voice note (PTT), with a synthetic
+   * waveform so the bubble looks like a real recording.
+   */
+  sendFakeVoiceNote: (jid: string, audio: Uint8Array, options?: FakeVoiceNoteOptions) => Promise<any>
+  /** Build (without sending) an audioMessage proto shaped like a voice note. */
+  buildFakeVoiceNote: (audio: Uint8Array, options?: FakeVoiceNoteOptions) => { audioMessage: any; audio: Buffer; waveform?: Uint8Array; seconds: number }
+  /** Generate a synthetic PTT waveform (64 bars, 0-100). */
+  generateFakeWaveform: (options?: FakeWaveformOptions) => Uint8Array
+  /** Quote a message with a "recording audio" bubble. */
+  sendRecordingBubble: (jid: string, messageKey: any, options?: { text?: string; participant?: string; remoteJid?: string; mentionedJid?: string[]; messageOptions?: SendMessageOptions }) => Promise<any>
+  /**
+   * Send a document-with-caption reply that quotes a fake vCard contact
+   * (the "Exo variant 2" card). The image shown on the card resolves to the
+   * command sender's avatar unless a `thumbnail` is supplied.
+   */
+  sendVcardReply: (jid: string, text: string, options?: VcardReplyOptions) => Promise<any>
+  /** Send an HTML rich contact card quoting the sender's avatar. */
+  sendContactCard: (jid: string, text: string, options?: { cardName?: string; senderJid?: string; picUrl?: string }) => Promise<any>
+  /** Fetch a profile picture as a JPEG Buffer (preview, then full image). */
+  fetchProfilePictureBuffer: (jid: string, options?: { timeoutMs?: number; maxBytes?: number }) => Promise<Buffer | undefined>
   /** Send a raw `proto.Message` object or encoded `Uint8Array`/Buffer without re-composing it. */
   sendRawProto: (jid: string, rawProto: any, options?: SendMessageOptions) => Promise<any>
   /** Send rich HTML, tabs, or GenAI rich-response content (`text`, `buttons`, `cards`, `carousel`). */
@@ -90,6 +111,16 @@ export interface WASocket {
   removeReaction: (jid: string, key: any, options?: any) => Promise<any>
   sendStickerReaction: ((key: any, stickers: any, options?: StickerReactionOptions) => Promise<string[]>) & ((jid: string, key: any, stickers: any, options?: StickerReactionOptions) => Promise<string[]>)
   sendPollVote: (jid: string, pollVote: any) => Promise<any>
+  /** Mention every participant individually in a WhatsApp group. */
+  sendGroupMentionAll: (groupJid: string, text: string, options?: SendMessageOptions) => Promise<any>
+  /** Alias for sendGroupMentionAll. */
+  tagAllGroupMembers: (groupJid: string, text: string, options?: SendMessageOptions) => Promise<any>
+  /** Apply a WhatsApp group theme. The bot must be a group admin. */
+  setGroupTheme: (groupJid: string, theme: string | number | Record<string, any>, options?: { colorSchemeId?: string | number; messageOptions?: SendMessageOptions }) => Promise<any>
+  /** Clear the WhatsApp group theme. The bot must be a group admin. */
+  clearGroupTheme: (groupJid: string, options?: { messageOptions?: SendMessageOptions }) => Promise<any>
+  /** Create and send a poll to a WhatsApp group. */
+  sendGroupPoll: (groupJid: string, poll: { name: string; values?: string[]; options?: string[]; selectableCount?: number; pollType?: 'QUIZ' | string; correctAnswer?: string; endTime?: number; hideParticipantName?: boolean; allowAddOption?: boolean }, options?: SendMessageOptions) => Promise<any>
   sendStatus: (content: any, recipientJids?: string[], options?: any) => Promise<any>
   downloadViewOnce: (message: any, type?: 'buffer' | 'stream' | string, options?: any) => Promise<any>
   onViewOnceMessage: (handler: (metadata: ViewOnceMessageMetadata) => void | Promise<void>) => () => void
@@ -115,6 +146,10 @@ export interface WASocket {
   updateBlockStatus: (jid: string, action: 'block' | 'unblock') => Promise<void>
   setPrivacy: (privacy: Record<string, any>) => Promise<any>
   getPrivacy: () => Promise<Record<string, any>>
+  getGroupAdminStatus: (groupJid: string, participantJid: string) => Promise<{ jid: string; admin: string | null; isAdmin: boolean; isSuperAdmin: boolean; participant?: any }>
+  getBotGroupAdminStatus: (groupJid: string) => Promise<{ jid: string; admin: string | null; isAdmin: boolean; isSuperAdmin: boolean; participant?: any }>
+  isBotGroupAdmin: (groupJid: string) => Promise<boolean>
+  requireBotGroupAdmin: (groupJid: string) => Promise<any>
   /** Execute a MEX GraphQL query via `w:mex` IQ. */
   executeWMexQuery: (variables: any, queryId: string, dataPath: string) => Promise<any>
   /** Execute a WWW / Facebook / Wamo GraphQL document over HTTPS. */
@@ -129,6 +164,16 @@ export interface WASocket {
   getPasskeyStatus: (options?: any) => Promise<any>
   payWithPasskey: (options?: any) => Promise<any>
   verifyPasskeyChallenge: (options: any) => Promise<any>
+  /** Start an experimental real WhatsApp Web VoIP call (not a call link). */
+  initVoip: (options?: any) => Promise<any>
+  startCall: (jidOrPhone: string, options?: any) => Promise<any>
+  initiateCall: (jidOrPhone: string, options?: any) => Promise<any>
+  endCall: (callId: string, reason?: string) => Promise<any>
+  endAllCalls: () => Promise<any>
+  acceptCall: (callId: string, options?: any) => Promise<any>
+  rejectCall: (callId: string, reason?: string) => Promise<any>
+  getActiveCalls: () => any[]
+  getActiveCallCount: () => number
   /** Interop layer constants and methods are available on the socket (see lib/Socket/interop.js). */
   fetchIntegrators: () => Promise<any[]>
   optInIntegrators: (...args: any[]) => Promise<any>
@@ -305,6 +350,59 @@ export interface SendMessageOptions {
   ephemeralExpiration?: number
   /** Alias for `isSecret` / `protected`: signals secret-message delivery. */
   isProtected?: boolean
+  [key: string]: any
+}
+
+export type FakeWaveformProfile = 'speech' | 'music' | 'shout' | 'whisper' | 'flat' | 'random'
+
+export interface FakeWaveformOptions {
+  /** Number of bars. WhatsApp renders 64. */
+  bars?: number
+  profile?: FakeWaveformProfile
+  /** Deterministic seed for reproducible waveforms. */
+  seed?: number
+  min?: number
+  max?: number
+}
+
+export interface FakeVoiceNoteOptions extends FakeWaveformOptions {
+  /** Duration in seconds. Estimated from the data when omitted. */
+  seconds?: number
+  /** Explicit waveform bytes; overrides `profile`/`seed`. Pass false to omit. */
+  waveform?: Uint8Array | number[] | boolean
+  waveformProfile?: FakeWaveformProfile
+  waveformSeed?: number
+  waveformBars?: number
+  mimetype?: string
+  foregroundColor?: string
+  backgroundColor?: string
+  contextInfo?: Record<string, any>
+  /** Extra options forwarded to sendMessage. */
+  messageOptions?: SendMessageOptions
+}
+
+export interface VcardReplyOptions {
+  /** Display name on the quoted contact card. */
+  cardName?: string
+  /** JID of the person who issued the command; drives the avatar and mention. */
+  senderJid?: string
+  /** Alias for senderJid. */
+  viewerJid?: string
+  /** Override which JID's avatar is shown on the card. */
+  avatarJid?: string
+  /** Pre-resolved avatar/thumbnail JPEG to use instead of fetching one. */
+  thumbnail?: Uint8Array
+  /** Set false to skip avatar resolution entirely. */
+  resolveAvatar?: boolean
+  /** Document body sent alongside the caption. Defaults to `{"name": cardName}`. */
+  document?: Uint8Array
+  fileName?: string
+  mimetype?: string
+  fileLength?: number
+  mentions?: string[]
+  contextInfo?: Record<string, any>
+  participant?: string
+  remoteJid?: string
   [key: string]: any
 }
 
