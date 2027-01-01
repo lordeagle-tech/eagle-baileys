@@ -1,6 +1,6 @@
 # Changelog
 
-## 5.1.0 (2026-12-26)
+## 5.2.0 (2027-01-01)
 
 ### Added
 - Added GraphQL, MEX, privacy, and interop socket APIs, plus account and payments passkey workflows. Passkey signing remains the responsibility of an external WebAuthn authenticator.
