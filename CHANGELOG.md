@@ -1,5 +1,29 @@
 # Changelog
 
+## 5.3.0 (2027-01-01)
+
+### Added
+- Group features: `sendGroupPoll`, per-member tagging that mentions every participant individually (`sendGroupMentionAll` / `tagAllGroupMembers`), bot admin badge detection (`getGroupAdminStatus`, `getBotGroupAdminStatus`, `isBotGroupAdmin`, `requireBotGroupAdmin`), and group themes (`setGroupTheme` / `clearGroupTheme`).
+- Audio stickers: prepare a sticker carrying its own audio track, with receive-side helpers `isAudioStickerMessage` and `extractAudioSticker`. Already-uploaded sticker and audio parts are reused instead of re-uploaded.
+- Fake voice notes (PTT): `sendFakeVoiceNote`, `buildFakeVoiceNote`, and `generateFakeWaveform` produce audio that renders as a voice-note bubble with a synthesised waveform. Profiles: `speech`, `music`, `shout`, `whisper`, `flat`, `random`. Also available as `sendMessage(jid, { fakeAudio })` or `{ audio, fake: true }`. `sendRecordingBubble` quotes a "recording audio" bubble.
+- vCard replies: `sendVcardReply` sends a document-with-caption reply quoting a fake vCard contact, resolving the command sender's avatar automatically (preview, then full image). `sendContactCard` is the HTML variant; `fetchProfilePictureBuffer` is exported for manual use.
+- HTML to WhatsApp text: `htmlToWhatsAppText` converts a fragment into real WhatsApp formatting, with `stripUnverifiableMedia`, `extractRemoteMedia`, `extractRemoteMediaFiles`, and `htmlTrustedHosts` alongside it.
+- `forceNativeFlow` message content option pins the native-flow button shape even for three or fewer buttons.
+- `scripts/ios-buttons-test.js`, `scripts/media-robustness-test.js`, `scripts/rich-html-test.js`, `scripts/fake-audio-test.js`, `scripts/audio-sticker-audio-test.js`, `scripts/vcard-reply-test.js`, `scripts/calls-test.js`, `scripts/group-admin-test.js`, `scripts/group-poll-test.js`, `scripts/view-once-test.js`, and `scripts/media-path-test.js` added to `npm run smoke`.
+
+### Fixed
+- Interactive messages (buttons, lists, native flow) were invisible on iOS: the `viewOnceMessage` wrapper swept `messageContextInfo` inside itself, burying `messageSecret` where iOS does not read it. It now stays at the protobuf root. A root-level secret is also seeded when a caller supplies their own `biz` node.
+- Text view-once: WhatsApp now ships plain text as view-once. These arrive as `conversation` or `extendedTextMessage` inside a view-once wrapper and are reported with `isText` and `text` instead of being skipped. `download()` on one throws a clear `Boom(400)`.
+- View-once wrapper walking follows nesting up to 25 levels and recognises `viewOnceMessageV3`, `statusMentionMessage`, `keepInChatMessage`, `messageSecretMessage`, and `pollCreationMessageV5`.
+- Media path handling normalises `directPath` shapes (missing leading slash, embedded host, absolute URLs) instead of naively concatenating host and path.
+- Media robustness: temp files are unlinked after the handle closes (fixes orphaned files on Windows), ffmpeg is invoked through `execFile` so paths containing spaces work, `getHttpStream` honours `timeout` via `AbortSignal`, upload retries rebuild the host list after a media-conn refresh, and `getMediaKeys` strips any data-URL prefix.
+- `process-message` no longer throws on absent or malformed stub parameters, and unknown stub types are logged rather than silently dropped.
+- `decode-wa-message` merges the outer `messageContextInfo` instead of only filling it, preserving the real `messageSecret` on self-addressed sends. Mapping lookups moved inside the decrypt `try` so a repository failure degrades to a `CIPHERTEXT` stub and is retried.
+- `fake-audio` no longer throws on truncated Ogg pages, and custom waveform ranges stay within `[min, max]`.
+- `link-preview` handles pages without image metadata and non-`Error` rejections.
+- `stanza-ack` throws on a stanza missing `id`/`from`; the caller logs and skips instead of sending a malformed ack.
+- `chats` isolates the app-state-sync and `processMessage` branches so one failing no longer aborts the other.
+
 ## 5.2.0 (2027-01-01)
 
 ### Added
