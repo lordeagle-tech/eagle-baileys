@@ -178,3 +178,22 @@ assert.ok(interior(flagged.audioMessage.waveform).every(v => v >= 60));
 
 await sock.end();
 console.log('Fake voice note tests passed.');
+
+// --- truncated Ogg pages must never throw ---------------------------------
+for (let n = 0; n <= 40; n += 1) {
+  const buf = Buffer.alloc(n);
+  if (n >= 4) buf.write('OggS', 0, 'latin1');
+  assert.doesNotThrow(() => estimateAudioSeconds(buf), `truncated page length ${n}`);
+}
+
+// A page header promising a segment table that runs past the buffer is skipped
+const lying = Buffer.alloc(30);
+lying.write('OggS', 0, 'latin1');
+lying[26] = 255; // claims 255 segments, buffer only has 3 bytes left
+assert.doesNotThrow(() => estimateAudioSeconds(lying));
+
+// Custom min/max keeps edge bars inside the requested range
+const ranged = generateFakeWaveform({ min: 200, max: 250 });
+assert.ok([...ranged].every(v => v >= 200 && v <= 250), 'all bars within [min,max]');
+
+console.log('Fake voice note truncation/range tests passed.');
